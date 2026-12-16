@@ -317,7 +317,7 @@ pub verified def idForeignPtr(obj: Id a): ForeignPtr = match obj {
 }
 
 /// Borrow the raw Objective-C pointer of an `Id a` as a `ScopedPtr` with compiler-enforced keep-alive.
-pub def withId(obj: Id a, f: ScopedPtr -> r): r = match obj {
+pub def (NoScoped r) => withId(obj: Id a, f: ScopedPtr -> r): r = match obj {
     Id(fp) -> sys.ffi.withForeign(fp, f),
 }
 
@@ -807,7 +807,7 @@ def ptrIsNull(p: Ptr): Bool = i32ToInt(c_objc_ptr_is_null(p)) != 0
 /// Register a Sidra cleanup callback to run inside an `@autoreleasepool` when Objective-C object `obj`
 /// deallocates. Multiple hooks on the same `obj` fire in LIFO order without overwriting each other.
 /// `cb` must not capture a strong `Id` to `obj` itself (use `WeakId` or raw `Ptr`).
-pub def objcOnDealloc(obj: Ptr, cb: () -> Void): Void =
+pub def objcOnDealloc(obj: Ptr, cb: () ->[NoScoped] Void): Void =
     if (!ptrIsNull(obj)) {
         c_objc_add_dealloc_hook(obj, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
     }
@@ -821,7 +821,7 @@ pub def objcScopeIsDisposed(scope: ObjcScope): Bool = @scope.osDisposed
 
 /// Register a cleanup closure to run in LIFO order when `scope` is disposed.
 /// If `scope` is already disposed, runs `cleanup` immediately.
-pub def objcScopeOnDispose(scope: ObjcScope, cleanup: () -> Void): Void =
+pub def objcScopeOnDispose(scope: ObjcScope, cleanup: () ->[NoScoped] Void): Void =
     if (@scope.osDisposed) cleanup()
     else vecPush(@scope.osCleanups, cleanup)
 
@@ -849,7 +849,7 @@ pub def objcScopeAttach(owner: Ptr, scope: ObjcScope): Void =
 
 /// Register a use-after-free-safe cleanup on `scope` targeting `obj`: when `scope` disposes, runs
 /// `cleanup(p)` only if `obj` is still alive (checked atomically via `WeakId`).
-pub def objcScopeWithWeak(scope: ObjcScope, obj: Ptr, cleanup: Ptr -> Void): Void =
+pub def objcScopeWithWeak(scope: ObjcScope, obj: Ptr, cleanup: Ptr ->[NoScoped] Void): Void =
     if (!ptrIsNull(obj)) {
         let w: WeakId NSObject = weakIdFromPtr(obj);
         objcScopeOnDispose(scope, () -> { let _ = withWeakId(w, cleanup); () })
@@ -940,23 +940,23 @@ def __sdrBlkTramp1Bool(h: GCHandle (Bool -> Void), a0: Int): Void = {
 }
 
 /// Create a heap-allocated Objective-C Block (`void (^)(void)`) backed by a Sidra closure.
-pub def objcBlock0(cb: () -> Void): ForeignPtr =
+pub def objcBlock0(cb: () ->[NoScoped] Void): ForeignPtr =
     c_block_new_0(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Create a heap-allocated Objective-C Block (`void (^)(id)`) backed by a Sidra closure.
-pub def objcBlock1Ptr(cb: Ptr -> Void): ForeignPtr =
+pub def objcBlock1Ptr(cb: Ptr ->[NoScoped] Void): ForeignPtr =
     c_block_new_1p(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp1Ptr)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Create a heap-allocated Objective-C Block (`void (^)(id, id)` — e.g. ScreenCaptureKit / Speech completion handlers).
-pub def objcBlock2Ptr(cb: (Ptr, Ptr) -> Void): ForeignPtr =
+pub def objcBlock2Ptr(cb: (Ptr, Ptr) ->[NoScoped] Void): ForeignPtr =
     c_block_new_2p(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp2Ptr)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Create a heap-allocated Objective-C Block (`void (^)(int64_t)`) backed by a Sidra closure.
-pub def objcBlock1I64(cb: Int64 -> Void): ForeignPtr =
+pub def objcBlock1I64(cb: Int64 ->[NoScoped] Void): ForeignPtr =
     c_block_new_1i64(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp1I64)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Create a heap-allocated Objective-C Block (`void (^)(BOOL)` — e.g. UIView animation completion).
-pub def objcBlock1Bool(cb: Bool -> Void): ForeignPtr =
+pub def objcBlock1Bool(cb: Bool ->[NoScoped] Void): ForeignPtr =
     c_block_new_1b(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp1Bool)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Create a custom-signature Objective-C Block with a user `CFnPtr` invoke function taking `(blockPtr: Ptr, ...)`.
@@ -981,19 +981,19 @@ pub def dispatchQueueSerial(label: String, qos: DispatchQoS): DispatchQueue =
     DispatchQueue(c_dispatch_queue_serial_new(label, qosToCode(qos)))
 
 /// Enqueue a one-shot closure asynchronously on the main GCD queue inside an `@autoreleasepool`.
-pub def dispatchMainAsync(cb: () -> Void): Void =
+pub def dispatchMainAsync(cb: () ->[NoScoped] Void): Void =
     c_dispatch_main_async(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Enqueue a one-shot closure on the main GCD queue after `delayMs` milliseconds inside an `@autoreleasepool`.
-pub def dispatchMainAfterMs(delayMs: Int, cb: () -> Void): Void =
+pub def dispatchMainAfterMs(delayMs: Int, cb: () ->[NoScoped] Void): Void =
     c_dispatch_main_after_ms(delayMs, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Enqueue a one-shot closure asynchronously on a `DispatchQueue` inside an `@autoreleasepool`.
-pub def dispatchAsync(queue: DispatchQueue, cb: () -> Void): Void =
+pub def dispatchAsync(queue: DispatchQueue, cb: () ->[NoScoped] Void): Void =
     c_dispatch_async_on(queue, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Execute a one-shot closure synchronously on a `DispatchQueue` inside an `@autoreleasepool`.
-pub def dispatchSync(queue: DispatchQueue, cb: () -> Void): Void =
+pub def dispatchSync(queue: DispatchQueue, cb: () ->[NoScoped] Void): Void =
     c_dispatch_sync_on(queue, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Common typed `objc_msgSend` helpers (ARM64-safe, non-variadic).
