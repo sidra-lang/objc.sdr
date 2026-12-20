@@ -33,11 +33,11 @@ use objc.{
     msgSend0, msgSend1I64, msgSendInt0
 }
 
-extern data CGPoint : ObjcEncode, ObjcReturn { x: Float, y: Float }
-extern data CGSize : ObjcEncode, ObjcReturn { w: Float, h: Float }
-extern data CGRect : ObjcEncode, ObjcReturn { origin: CGPoint, size: CGSize }
+extern data CGPoint { x: Float, y: Float } : ObjcEncode, ObjcReturn
+extern data CGSize { w: Float, h: Float } : ObjcEncode, ObjcReturn
+extern data CGRect { origin: CGPoint, size: CGSize } : ObjcEncode, ObjcReturn
 extern data SingleScalar(Float32) : ObjcEncode, ObjcReturn
-extern data SignedRange : ObjcEncode, ObjcReturn { location: Int64, length: Int64 }
+extern data SignedRange { location: Int64, length: Int64 } : ObjcEncode, ObjcReturn
 data RawObjcId(Ptr) : ObjcEncode, ObjcReturn, ObjcPtrLike
 
 extern "objc_msgSend" def msgSendValueWithRect(cls: Ptr, sel: Ptr, rect: CGRect): Ptr
