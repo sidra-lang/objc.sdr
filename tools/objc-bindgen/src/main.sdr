@@ -9,6 +9,7 @@ use std.result.{Result, Ok, Err}
 use std.str.{intToStr, strJoin, strStartsWith}
 use std.vec.{vecLen}
 use std.path.{pathDirname}
+use std.list
 use sys.env.{argCount, argAt}
 use sys.fs.{fileExists, mkdirAll, readFile, writeFile}
 use sys.proc.{shell}
