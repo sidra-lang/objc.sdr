@@ -19,9 +19,9 @@ use std.generic.{
 /// Automatically calls `objc_release` when collected by Sidra's GC.
 pub data Id a (ForeignPtr)
 
-/// Zero-cost borrowed, `$Scoped` Objective-C object reference.
-/// Any `Id a` auto-borrows directly into `Ref a` at call sites with compiler-enforced keep-alive.
-pub data Ref a (ScopedPtr)
+/// Zero-cost borrowed, `local` Objective-C object reference.
+/// Any `Id a` auto-borrows directly into `local (Ref a)` at call sites with compiler-enforced keep-alive.
+pub data Ref a (Ptr)
 
 /// Zero-cost Objective-C selector handle (`SEL`, `@encode` = `":"`).
 pub data Sel (Ptr)
@@ -31,7 +31,7 @@ pub data Class (Ptr)
 
 /// C ABI `struct objc_super` for invoking `objc_msgSendSuper` directly without C shims.
 pub extern data ObjcSuper {
-    receiver: ScopedPtr,
+    receiver: Ptr,
     superClass: Class,
 }
 
@@ -94,15 +94,15 @@ extern noalloc "sdr_objc_retain_foreign" def c_objc_retain_foreign(obj: Ptr, ext
 extern noalloc "sdr_objc_adopt_foreign" def c_objc_adopt_foreign(obj: Ptr, extBytes: Int64): ForeignPtr
 extern noalloc "sdr_objc_weak_new" def c_objc_weak_new(obj: Ptr): ForeignPtr
 extern noalloc "sdr_objc_weak_new" def c_objc_weak_new_opt(obj: Option Ptr): ForeignPtr
-extern noalloc "sdr_objc_weak_new" def c_objc_weak_new_scoped(obj: ScopedPtr): ForeignPtr
-extern "sdr_objc_weak_load" def c_objc_weak_load(slot: ScopedPtr): Option Ptr
+extern noalloc "sdr_objc_weak_new" def c_objc_weak_new_scoped(obj: local Ptr): ForeignPtr
+extern "sdr_objc_weak_load" def c_objc_weak_load(slot: local Ptr): Option Ptr
 extern noalloc "sdr_objc_adopt_nsdata" def c_objc_adopt_nsdata(obj: Ptr): ForeignPtr
 extern noalloc "sdr_objc_retain_nsdata" def c_objc_retain_nsdata(obj: Ptr): ForeignPtr
 extern "sdr_objc_nsstring_from_utf8_len" def c_nsstring_from_utf8_len(utf8: String, len: Int64): Ptr
 extern "sdr_objc_nsstring_from_utf8" def c_nsstring_from_utf8(utf8: String): Ptr
 extern "objc_msgSend" def c_objc_alloc_cls(c: Class, s: Sel): Option Ptr
-extern "sdr_objc_nsstring_from_utf8_data" def c_nsstring_from_utf8_data(nsdata: ScopedPtr): Option Ptr
-extern "sdr_objc_nsstring_to_utf8" def c_nsstring_to_utf8(nsstr: ScopedPtr): Option Ptr
+extern "sdr_objc_nsstring_from_utf8_data" def c_nsstring_from_utf8_data(nsdata: local Ptr): Option Ptr
+extern "sdr_objc_nsstring_to_utf8" def c_nsstring_to_utf8(nsstr: local Ptr): Option Ptr
 extern "sdr_objc_nsstring_to_utf8" def c_nsstring_to_utf8_raw(nsstr: Ptr): Option Ptr
 extern "sdr_objc_add_protocol" def c_raw_objc_add_protocol(cls: Ptr, protoName: String): Int32
 def c_objc_add_protocol(cls: Ptr, protoName: String): Int = i32ToInt(c_raw_objc_add_protocol(cls, protoName))
@@ -124,8 +124,8 @@ extern noalloc "sdr_objc_block_get_handle" def c_block_get_handle(blk: Ptr): Int
 extern noalloc "sdr_objc_dispatch_queue_serial_new" def c_dispatch_queue_serial_new(label: String, qosClass: Int32): ForeignPtr
 extern "sdr_objc_dispatch_main_async" def c_dispatch_main_async(tramp: Ptr, handle: Int64): Void
 extern "sdr_objc_dispatch_main_after_ms" def c_dispatch_main_after_ms(delayMs: Int64, tramp: Ptr, handle: Int64): Void
-extern "sdr_objc_dispatch_async_on" def c_dispatch_async_on(queue: ScopedPtr, tramp: Ptr, handle: Int64): Void
-extern "sdr_objc_dispatch_sync_on" def c_dispatch_sync_on(queue: ScopedPtr, tramp: Ptr, handle: Int64): Void
+extern "sdr_objc_dispatch_async_on" def c_dispatch_async_on(queue: local Ptr, tramp: Ptr, handle: Int64): Void
+extern "sdr_objc_dispatch_sync_on" def c_dispatch_sync_on(queue: local Ptr, tramp: Ptr, handle: Int64): Void
 
 extern "objc_msgSend" def c_msgSend0(obj: Ptr, sel: Ptr): Ptr
 extern "objc_msgSend" def c_msgSend1Ptr(obj: Ptr, sel: Ptr, a0: Ptr): Ptr
@@ -179,14 +179,14 @@ pub def unsafeCastId(obj: Id a): Id b = match obj {
     Id(fp) -> Id(fp),
 }
 
-/// Borrow an existing non-null raw Objective-C `Ptr` as a `$Scoped` `Ref a`
+/// Borrow an existing non-null raw Objective-C `Ptr` as a `local (Ref a)`
 /// for the duration of `f`, with zero retain/release overhead and no GC allocation.
 ///
 /// Useful inside Objective-C IMP callbacks (`self: Ptr`, `event: Ptr`) or legacy handle
 /// wrappers where incrementing refcounts would alter deterministic teardown.
 /// Caller must ensure `raw` is non-null and remains alive throughout `f`.
-pub def (NoScoped r) => withRefFromRaw(raw: Ptr, f: (Ref a) -> r): r =
-    sys.ffi.withForeign(sys.ffi.foreignBorrowed(raw), (sp: ScopedPtr) -> f(Ref(sp)))
+pub def withRefFromRaw(raw: Ptr, f: (local (Ref a)) ->[local] r): r =
+    sys.ffi.withForeign(sys.ffi.foreignBorrowed(raw), (sp: local Ptr) -> f(Ref(sp)))
 
 /// Allocate a raw `+1` uninitialized Objective-C instance (for fused `alloc` + `init*` constructors).
 pub def rawAlloc(className: String): Option Ptr = match clsOpt(className) {
@@ -196,8 +196,8 @@ pub def rawAlloc(className: String): Option Ptr = match clsOpt(className) {
 
 /// Build a C ABI `struct objc_super { receiver, superClass }` on the native stack for calling
 /// `extern "objc_msgSendSuper"` directly from pure Sidra (zero C shims).
-pub def (NoScoped r) => withObjcSuper(receiver: Ptr, superClass: Class, f: ScopedPtr -> r): r =
-    sys.ffi.withStack(16, (supBuf: ScopedPtr) -> {
+pub def withObjcSuper(receiver: Ptr, superClass: Class, f: (local Ptr) ->[local] r): r =
+    sys.ffi.withStack(16, (supBuf: local Ptr) -> {
         sys.ffi.writeI64Le(supBuf, 0, sys.ffi.toInt(receiver));
         let Class(supPtr) = superClass;
         sys.ffi.writeI64Le(supBuf, 8, sys.ffi.toInt(supPtr));
@@ -284,8 +284,8 @@ pub def idRetainNonNull(raw: Option Ptr, ctx: String): Id a = match raw {
 }
 
 /// Lift an ObjC `BOOL ... error:(NSError **)err` call into native Sidra `Result Void (Id errTy)`.
-pub def withBoolErrorOut(call: ScopedPtr -> Bool): Result Void (Id errTy) =
-    sys.ffi.withStack(8, (errSlot: ScopedPtr) -> {
+pub def withBoolErrorOut(call: (local Ptr) ->[local] Bool): Result Void (Id errTy) =
+    sys.ffi.withStack(8, (errSlot: local Ptr) -> {
         sys.ffi.writeI64Le(errSlot, 0, 0);
         if (call(errSlot)) Ok(())
         else {
@@ -298,8 +298,8 @@ pub def withBoolErrorOut(call: ScopedPtr -> Bool): Result Void (Id errTy) =
     })
 
 /// Lift an ObjC `T * _Nullable ... error:(NSError **)err` call into native Sidra `Result (Id okTy) (Id errTy)`.
-pub def withObjErrorOut(retained: Bool, call: ScopedPtr -> Option Ptr): Result (Id okTy) (Id errTy) =
-    sys.ffi.withStack(8, (errSlot: ScopedPtr) -> {
+pub def withObjErrorOut(retained: Bool, call: (local Ptr) ->[local] Option Ptr): Result (Id okTy) (Id errTy) =
+    sys.ffi.withStack(8, (errSlot: local Ptr) -> {
         sys.ffi.writeI64Le(errSlot, 0, 0);
         match call(errSlot) {
             Some(p) -> Ok(if (retained) idAdopt(p) else idRetain(p)),
@@ -318,13 +318,13 @@ pub verified def idForeignPtr(obj: Id a): ForeignPtr = match obj {
     Id(fp) -> fp,
 }
 
-/// Borrow the raw Objective-C pointer of an `Id a` as a `ScopedPtr` with compiler-enforced keep-alive.
-pub def (NoScoped r) => withId(obj: Id a, f: ScopedPtr -> r): r = match obj {
+/// Borrow the raw Objective-C pointer of an `Id a` as a `local Ptr` with compiler-enforced keep-alive.
+pub def withId(obj: Id a, f: (local Ptr) ->[local] r): r = match obj {
     Id(fp) -> sys.ffi.withForeign(fp, f),
 }
 
 /// Execute `f` inside an Objective-C `@autoreleasepool` scope.
-pub def withAutoreleasePool(f: () -> r): r = {
+pub def withAutoreleasePool(f: () ->[local] r): r = {
     let pool = c_autorelease_push();
     let res = f();
     c_autorelease_pop(pool);
@@ -342,9 +342,9 @@ pub def fromNSString(s: Id NSString): String =
         Some(cstr) -> sys.ffi.toString(cstr),
     })
 
-/// Decode a borrowed UTF-8 `NSData` (`Id NSData` or `ScopedPtr`) into a Sidra `String`,
+/// Decode a borrowed UTF-8 `NSData` (`Id NSData` or `local Ptr`) into a Sidra `String`,
 /// deterministically releasing the intermediate `+1 NSString` inside an `@autoreleasepool`.
-pub def fromNSDataUtf8(nsdata: ScopedPtr): Option String = withAutoreleasePool(() ->
+pub def fromNSDataUtf8(nsdata: local Ptr): Option String = withAutoreleasePool(() ->
     match c_nsstring_from_utf8_data(nsdata) {
         None -> None,
         Some(raw) -> {
@@ -406,7 +406,7 @@ pub concept ObjcFields a {
 /// - `Void` is intentionally excluded from `ObjcEncode` (use `ObjcReturn` for `Void` return types).
 /// - `Char` encodes as `"C"` (`unsigned char`, matching Sidra's unsigned `0..255` `Char` and
 ///   `zeroext i8` C ABI trampoline).
-/// - `Ptr`, `ScopedPtr`, and `Option Ptr` default to `"@"` (Objective-C object `id`); for `SEL`
+/// - `Ptr` (including `local Ptr`) and `Option Ptr` default to `"@"` (Objective-C object `id`); for `SEL`
 ///   (`":"`), `Class` (`"#"`), or opaque `void *` (`"^v"`), define a transparent newtype with a
 ///   custom `ObjcEncode` / `ObjcReturn` instance or pass an explicit encoding via `objcAddMethodTyped`.
 /// - `String` encodes as `"*"` (`char *`; Objective-C `const char *` encodes as `"r*"`, which can
@@ -431,7 +431,6 @@ instance ObjcEncode Float32 { def objcEncode(_) = "f" }
 instance ObjcEncode Float { def objcEncode(_) = "d" }
 instance ObjcEncode String { def objcEncode(_) = "*" }
 instance ObjcEncode Ptr { def objcEncode(_) = "@" }
-instance ObjcEncode ScopedPtr { def objcEncode(_) = "@" }
 instance ObjcEncode (Option Ptr) { def objcEncode(_) = "@" }
 instance ObjcEncode (GCHandle a) { def objcEncode(_) = "q" }
 instance ObjcEncode (CFnPtr a) { def objcEncode(_) = "^?" }
@@ -474,11 +473,11 @@ instance ObjcReturn (GCHandle a) { def objcEncodeReturn(_) = "q" }
 instance ObjcReturn (CFnPtr a) { def objcEncodeReturn(_) = "^?" }
 instance ObjcReturn Sel { def objcEncodeReturn(_) = ":" }
 instance ObjcReturn Class { def objcEncodeReturn(_) = "#" }
-instance (KnownLabel l, NoScoped a, ObjcFields a) => ObjcReturn (CStruct l a) {
+instance (KnownLabel l, ObjcFields a) => ObjcReturn (CStruct l a) {
     def objcEncodeReturn(p) = "{" + labelName(proxyCStructLabel(p)) + "=" + objcEncodeFields(proxyCStruct(p)) + "}"
 }
 
-/// Marker concept for raw Objective-C `self` / `_cmd` pointer ABI types (`Ptr`, `ScopedPtr`,
+/// Marker concept for raw Objective-C `self` / `_cmd` pointer ABI types (`Ptr`,
 /// `Option Ptr`, and transparent newtypes over them).
 pub concept ObjcPtrLike p {
     /// Static witness for pointer-like Objective-C receiver / selector types (zero runtime cost).
@@ -486,7 +485,6 @@ pub concept ObjcPtrLike p {
 }
 
 instance ObjcPtrLike Ptr { def objcPtrLikeWitness(_) = () }
-instance ObjcPtrLike ScopedPtr { def objcPtrLikeWitness(_) = () }
 instance ObjcPtrLike (Option Ptr) { def objcPtrLikeWitness(_) = () }
 instance ObjcPtrLike Sel { def objcPtrLikeWitness(_) = () }
 instance ObjcPtrLike Class { def objcPtrLikeWitness(_) = () }
@@ -809,7 +807,7 @@ def ptrIsNull(p: Ptr): Bool = i32ToInt(c_objc_ptr_is_null(p)) != 0
 /// Register a Sidra cleanup callback to run inside an `@autoreleasepool` when Objective-C object `obj`
 /// deallocates. Multiple hooks on the same `obj` fire in LIFO order without overwriting each other.
 /// `cb` must not capture a strong `Id` to `obj` itself (use `WeakId` or raw `Ptr`).
-pub def objcOnDealloc(obj: Ptr, cb: () ->[NoScoped] Void): Void =
+pub def objcOnDealloc(obj: Ptr, cb: () -> Void): Void =
     if (!ptrIsNull(obj)) {
         c_objc_add_dealloc_hook(obj, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
     }
@@ -823,7 +821,7 @@ pub def objcScopeIsDisposed(scope: ObjcScope): Bool = @scope.osDisposed
 
 /// Register a cleanup closure to run in LIFO order when `scope` is disposed.
 /// If `scope` is already disposed, runs `cleanup` immediately.
-pub def objcScopeOnDispose(scope: ObjcScope, cleanup: () ->[NoScoped] Void): Void =
+pub def objcScopeOnDispose(scope: ObjcScope, cleanup: () -> Void): Void =
     if (@scope.osDisposed) cleanup()
     else vecPush(@scope.osCleanups, cleanup)
 
@@ -851,7 +849,7 @@ pub def objcScopeAttach(owner: Ptr, scope: ObjcScope): Void =
 
 /// Register a use-after-free-safe cleanup on `scope` targeting `obj`: when `scope` disposes, runs
 /// `cleanup(p)` only if `obj` is still alive (checked atomically via `WeakId`).
-pub def objcScopeWithWeak(scope: ObjcScope, obj: Ptr, cleanup: Ptr ->[NoScoped] Void): Void =
+pub def objcScopeWithWeak(scope: ObjcScope, obj: Ptr, cleanup: Ptr -> Void): Void =
     if (!ptrIsNull(obj)) {
         let w: WeakId NSObject = weakIdFromPtr(obj);
         objcScopeOnDispose(scope, () -> { let _ = withWeakId(w, cleanup); () })
@@ -942,23 +940,23 @@ def __sdrBlkTramp1Bool(h: GCHandle (Bool -> Void), a0: Int): Void = {
 }
 
 /// Create a heap-allocated Objective-C Block (`void (^)(void)`) backed by a Sidra closure.
-pub def objcBlock0(cb: () ->[NoScoped] Void): ForeignPtr =
+pub def objcBlock0(cb: () -> Void): ForeignPtr =
     c_block_new_0(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Create a heap-allocated Objective-C Block (`void (^)(id)`) backed by a Sidra closure.
-pub def objcBlock1Ptr(cb: Ptr ->[NoScoped] Void): ForeignPtr =
+pub def objcBlock1Ptr(cb: Ptr -> Void): ForeignPtr =
     c_block_new_1p(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp1Ptr)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Create a heap-allocated Objective-C Block (`void (^)(id, id)` — e.g. ScreenCaptureKit / Speech completion handlers).
-pub def objcBlock2Ptr(cb: (Ptr, Ptr) ->[NoScoped] Void): ForeignPtr =
+pub def objcBlock2Ptr(cb: (Ptr, Ptr) -> Void): ForeignPtr =
     c_block_new_2p(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp2Ptr)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Create a heap-allocated Objective-C Block (`void (^)(int64_t)`) backed by a Sidra closure.
-pub def objcBlock1I64(cb: Int64 ->[NoScoped] Void): ForeignPtr =
+pub def objcBlock1I64(cb: Int64 -> Void): ForeignPtr =
     c_block_new_1i64(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp1I64)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Create a heap-allocated Objective-C Block (`void (^)(BOOL)` — e.g. UIView animation completion).
-pub def objcBlock1Bool(cb: Bool ->[NoScoped] Void): ForeignPtr =
+pub def objcBlock1Bool(cb: Bool -> Void): ForeignPtr =
     c_block_new_1b(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp1Bool)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Create a custom-signature Objective-C Block with a user `CFnPtr` invoke function taking `(blockPtr: Ptr, ...)`.
@@ -983,19 +981,19 @@ pub def dispatchQueueSerial(label: String, qos: DispatchQoS): DispatchQueue =
     DispatchQueue(c_dispatch_queue_serial_new(label, qosToCode(qos)))
 
 /// Enqueue a one-shot closure asynchronously on the main GCD queue inside an `@autoreleasepool`.
-pub def dispatchMainAsync(cb: () ->[NoScoped] Void): Void =
+pub def dispatchMainAsync(cb: () -> Void): Void =
     c_dispatch_main_async(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Enqueue a one-shot closure on the main GCD queue after `delayMs` milliseconds inside an `@autoreleasepool`.
-pub def dispatchMainAfterMs(delayMs: Int, cb: () ->[NoScoped] Void): Void =
+pub def dispatchMainAfterMs(delayMs: Int, cb: () -> Void): Void =
     c_dispatch_main_after_ms(delayMs, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Enqueue a one-shot closure asynchronously on a `DispatchQueue` inside an `@autoreleasepool`.
-pub def dispatchAsync(queue: DispatchQueue, cb: () ->[NoScoped] Void): Void =
+pub def dispatchAsync(queue: DispatchQueue, cb: () -> Void): Void =
     c_dispatch_async_on(queue, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Execute a one-shot closure synchronously on a `DispatchQueue` inside an `@autoreleasepool`.
-pub def dispatchSync(queue: DispatchQueue, cb: () ->[NoScoped] Void): Void =
+pub def dispatchSync(queue: DispatchQueue, cb: () -> Void): Void =
     c_dispatch_sync_on(queue, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Common typed `objc_msgSend` helpers (ARM64-safe, non-variadic).

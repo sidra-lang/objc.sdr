@@ -644,9 +644,9 @@ def ptAbiKey(pt: ParsedType, isReturn: Bool): (String, String) = match pt {
     PtScalar { psSidra: _, psAbiKey, psAbiTy } -> (psAbiKey, psAbiTy),
     PtStruct { ptSName } -> ("st_" + ptSName, ptSName),
     PtEnum { ptEName } -> ("e_" + ptEName, ptEName),
-    PtObjcObj { poClass: _, poNullable: _, poInstancetype: _ } -> if (isReturn) ("optr", "Option Ptr") else ("sp", "ScopedPtr"),
-    PtBlock { pbSig: _, pbNullable: _ } -> ("sp", "ScopedPtr"),
-    PtErrorOut -> ("sp", "ScopedPtr"),
+    PtObjcObj { poClass: _, poNullable: _, poInstancetype: _ } -> if (isReturn) ("optr", "Option Ptr") else ("sp", "local Ptr"),
+    PtBlock { pbSig: _, pbNullable: _ } -> ("sp", "local Ptr"),
+    PtErrorOut -> ("sp", "local Ptr"),
 }
 
 def visitStructTopo(ctx: GenCtx, sn: String, visited: Map String Bool, out: Vec ResolvedStruct): Void =
@@ -918,7 +918,7 @@ def ensureExtern(
     paramAbis: List (String, String),
     retAbi: (String, String)
 ): String = {
-    let rKey = if (recvAbi == "ScopedPtr") "sp" else if (recvAbi == "Class") "cls" else "ptr";
+    let rKey = if (recvAbi == "local Ptr") "sp" else if (recvAbi == "Class") "cls" else "ptr";
     let (retKey, retTy) = retAbi;
     let nameBuf = bytesWithCap(64);
     bytesPushStr(nameBuf, "c_msg_");
@@ -992,7 +992,7 @@ def buildCallExpr(
     indent: String
 ): String =
     if (idx == vecLen(pMeta)) {
-        let finalAbis = listRev(if (hasErrOut) Cons(("sp", "ScopedPtr"), accAbisRev) else accAbisRev);
+        let finalAbis = listRev(if (hasErrOut) Cons(("sp", "local Ptr"), accAbisRev) else accAbisRev);
         let finalExprs = listRev(if (hasErrOut) Cons("errSlot", accExprsRev) else accExprsRev);
         let extFn = ensureExtern(externMap, externOrder, recvAbi, finalAbis, retAbi);
         let b = bytesWithCap(128);
@@ -1029,18 +1029,18 @@ def buildCallExpr(
                         Cons(ptAbiKey(pe.peType, false), accAbisRev), Cons(argExpr, accExprsRev), indent)
                 } else if (pe.peMode == "ref") {
                     buildCallExpr(externMap, externOrder, recvAbi, recvExpr, selName, retAbi, hasErrOut, pMeta, idx + 1,
-                        Cons(("sp", "ScopedPtr"), accAbisRev), Cons("match " + pe.peName + " { Ref(p) -> p }", accExprsRev), indent)
+                        Cons(("sp", "local Ptr"), accAbisRev), Cons("match " + pe.peName + " { Ref(p) -> p }", accExprsRev), indent)
                 } else if (pe.peMode == "blk") {
                     let blkFn = match pe.peType {
                         PtBlock { pbSig, pbNullable: _ } -> blockHelperForSig(pbSig),
                         _ -> "objcBlock0",
                     };
                     buildCallExpr(externMap, externOrder, recvAbi, recvExpr, selName, retAbi, hasErrOut, pMeta, idx + 1,
-                        Cons(("sp", "ScopedPtr"), accAbisRev), Cons(blkFn + "(" + pe.peName + ")", accExprsRev), indent)
+                        Cons(("sp", "local Ptr"), accAbisRev), Cons(blkFn + "(" + pe.peName + ")", accExprsRev), indent)
                 } else if (pe.peMode == "opt_id") {
                     let vNm = "_v" + intToStr(idx);
                     let someBr = buildCallExpr(externMap, externOrder, recvAbi, recvExpr, selName, retAbi, hasErrOut, pMeta, idx + 1,
-                        Cons(("sp", "ScopedPtr"), accAbisRev), Cons(vNm, accExprsRev), indent + "        ");
+                        Cons(("sp", "local Ptr"), accAbisRev), Cons(vNm, accExprsRev), indent + "        ");
                     let noneBr = buildCallExpr(externMap, externOrder, recvAbi, recvExpr, selName, retAbi, hasErrOut, pMeta, idx + 1,
                         Cons(("optr", "Option Ptr"), accAbisRev), Cons("None", accExprsRev), indent + "        ");
                     indent + "match " + pe.peName + " {\n"
@@ -1054,7 +1054,7 @@ def buildCallExpr(
                         _ -> "objcBlock0",
                     };
                     let someBr = buildCallExpr(externMap, externOrder, recvAbi, recvExpr, selName, retAbi, hasErrOut, pMeta, idx + 1,
-                        Cons(("sp", "ScopedPtr"), accAbisRev), Cons(blkFn + "(" + bNm + ")", accExprsRev), indent + "        ");
+                        Cons(("sp", "local Ptr"), accAbisRev), Cons(blkFn + "(" + bNm + ")", accExprsRev), indent + "        ");
                     let noneBr = buildCallExpr(externMap, externOrder, recvAbi, recvExpr, selName, retAbi, hasErrOut, pMeta, idx + 1,
                         Cons(("optr", "Option Ptr"), accAbisRev), Cons("None", accExprsRev), indent + "        ");
                     indent + "match " + pe.peName + " {\n"
@@ -1246,7 +1246,7 @@ pub def emitFrameworkModule(
                                                             let tvarIdx = cell 0;
                                                             if (m.rmIsInstance && !isFusedInit) {
                                                                 constraintsRev <- Cons("Is" + cn + " r0", @constraintsRev);
-                                                                sidraParamsRev <- Cons("self: Ref r0", @sidraParamsRev)
+                                                                sidraParamsRev <- Cons("self: local (Ref r0)", @sidraParamsRev)
                                                             };
 
                                                             let effLen = if (hasErrOut) nParams - 1 else nParams;
@@ -1270,7 +1270,7 @@ pub def emitFrameworkModule(
                                                                                     tvarIdx <- @tvarIdx + 1;
                                                                                     let tv = "a" + intToStr(@tvarIdx);
                                                                                     constraintsRev <- Cons("Is" + poClass + " " + tv, @constraintsRev);
-                                                                                    sidraParamsRev <- Cons(@pnm + ": Ref " + tv, @sidraParamsRev);
+                                                                                    sidraParamsRev <- Cons(@pnm + ": local (Ref " + tv + ")", @sidraParamsRev);
                                                                                     vecPush(pMeta, ParamEmit { peName: @pnm, peType: pt, peMode: "ref" })
                                                                                 },
                                                                             PtBlock { pbSig, pbNullable } -> {
@@ -1319,7 +1319,7 @@ pub def emitFrameworkModule(
                                                                     _ -> "Void",
                                                                 };
 
-                                                            let recvAbi = if (isFusedInit) "Ptr" else if (m.rmIsInstance) "ScopedPtr" else "Class";
+                                                            let recvAbi = if (isFusedInit) "Ptr" else if (m.rmIsInstance) "local Ptr" else "Class";
                                                             let recvExpr = if (isFusedInit) "rawObj" else if (m.rmIsInstance) "selfPtr" else "cls(\"" + cn + "\")";
                                                             let retAbi = ptAbiKey(retPt, true);
 
@@ -1341,7 +1341,7 @@ pub def emitFrameworkModule(
                                                                 bytesPushLine(bodyBuf, "    match rawAlloc(\"" + cn + "\") {");
                                                                 if (hasErrOut) {
                                                                     bytesPushLine(bodyBuf, "        None -> panic(\"ObjC alloc failed for " + cn + "\"),");
-                                                                    bytesPushLine(bodyBuf, "        Some(rawObj) -> withObjErrorOut(true, (errSlot: ScopedPtr) ->");
+                                                                    bytesPushLine(bodyBuf, "        Some(rawObj) -> withObjErrorOut(true, (errSlot: local Ptr) ->");
                                                                     bytesPushLine(bodyBuf, inner);
                                                                     bytesPushLine(bodyBuf, "        ),")
                                                                 } else match retPt {
@@ -1369,13 +1369,13 @@ pub def emitFrameworkModule(
                                                                     let inner = buildCallExpr(externMap, externOrder, recvAbi, recvExpr, m.rmSel, retAbi, true, pMeta, 0, Nil, Nil, "        ");
                                                                     match retPt {
                                                                         PtScalar { psSidra: _, psAbiKey: _, psAbiTy: _ } -> {
-                                                                            bytesPushLine(bodyBuf, "    withBoolErrorOut((errSlot: ScopedPtr) ->");
+                                                                            bytesPushLine(bodyBuf, "    withBoolErrorOut((errSlot: local Ptr) ->");
                                                                             bytesPushLine(bodyBuf, inner);
                                                                             bytesPushLine(bodyBuf, "    )")
                                                                         },
                                                                         _ -> {
                                                                             let rFlag = if (m.rmRetained) "true" else "false";
-                                                                            bytesPushLine(bodyBuf, "    withObjErrorOut(" + rFlag + ", (errSlot: ScopedPtr) ->");
+                                                                            bytesPushLine(bodyBuf, "    withObjErrorOut(" + rFlag + ", (errSlot: local Ptr) ->");
                                                                             bytesPushLine(bodyBuf, inner);
                                                                             bytesPushLine(bodyBuf, "    )")
                                                                         },

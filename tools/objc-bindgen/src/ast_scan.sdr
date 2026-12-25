@@ -77,7 +77,7 @@ pub data SdkAst {
     astProtocolCount: Cell Int,
 }
 
-def skipWsLoop(m: Mmap, n: Int, pos: Cell Int): Void = {
+def skipWsLoop(m: local Mmap, n: Int, pos: Cell Int): Void = {
     let go = cell true;
     while (@go && @pos < n) {
         let b = mmapByteAt(m, @pos);
@@ -86,7 +86,7 @@ def skipWsLoop(m: Mmap, n: Int, pos: Cell Int): Void = {
     }
 }
 
-def skipString(m: Mmap, n: Int, pos: Cell Int): Void = {
+def skipString(m: local Mmap, n: Int, pos: Cell Int): Void = {
     pos <- @pos + 1;
     let go = cell true;
     while (@go && @pos < n) {
@@ -97,7 +97,7 @@ def skipString(m: Mmap, n: Int, pos: Cell Int): Void = {
     }
 }
 
-def readString(m: Mmap, n: Int, pos: Cell Int): String = {
+def readString(m: local Mmap, n: Int, pos: Cell Int): String = {
     skipWsLoop(m, n, pos);
     if (@pos >= n || mmapByteAt(m, @pos) != 34) ""
     else {
@@ -139,7 +139,7 @@ def readString(m: Mmap, n: Int, pos: Cell Int): String = {
     }
 }
 
-def skipValue(m: Mmap, n: Int, pos: Cell Int): Void = {
+def skipValue(m: local Mmap, n: Int, pos: Cell Int): Void = {
     skipWsLoop(m, n, pos);
     if (@pos >= n) ()
     else {
@@ -167,7 +167,7 @@ def skipValue(m: Mmap, n: Int, pos: Cell Int): Void = {
     }
 }
 
-def readBool(m: Mmap, n: Int, pos: Cell Int): Bool = {
+def readBool(m: local Mmap, n: Int, pos: Cell Int): Bool = {
     skipWsLoop(m, n, pos);
     if (@pos < n && mmapByteAt(m, @pos) == 116) {
         skipValue(m, n, pos);
@@ -178,7 +178,7 @@ def readBool(m: Mmap, n: Int, pos: Cell Int): Bool = {
     }
 }
 
-def expectChar(m: Mmap, n: Int, pos: Cell Int, ch: Int): Bool = {
+def expectChar(m: local Mmap, n: Int, pos: Cell Int, ch: Int): Bool = {
     skipWsLoop(m, n, pos);
     if (@pos < n && mmapByteAt(m, @pos) == ch) {
         pos <- @pos + 1;
@@ -186,12 +186,12 @@ def expectChar(m: Mmap, n: Int, pos: Cell Int, ch: Int): Bool = {
     } else false
 }
 
-def eatComma(m: Mmap, n: Int, pos: Cell Int): Void = {
+def eatComma(m: local Mmap, n: Int, pos: Cell Int): Void = {
     let _ = expectChar(m, n, pos, 44);
     ()
 }
 
-def parseTypeObj(m: Mmap, n: Int, pos: Cell Int): (String, String) = {
+def parseTypeObj(m: local Mmap, n: Int, pos: Cell Int): (String, String) = {
     let qt = cell "";
     let dq = cell "";
     if (!expectChar(m, n, pos, 123)) {
@@ -216,7 +216,7 @@ def parseTypeObj(m: Mmap, n: Int, pos: Cell Int): (String, String) = {
     }
 }
 
-def parseNamedRef(m: Mmap, n: Int, pos: Cell Int): String = {
+def parseNamedRef(m: local Mmap, n: Int, pos: Cell Int): String = {
     let nm = cell "";
     if (!expectChar(m, n, pos, 123)) {
         skipValue(m, n, pos);
@@ -239,7 +239,7 @@ def parseNamedRef(m: Mmap, n: Int, pos: Cell Int): String = {
     }
 }
 
-def parseProtocolArray(m: Mmap, n: Int, pos: Cell Int, out: Vec String): Void = {
+def parseProtocolArray(m: local Mmap, n: Int, pos: Cell Int, out: Vec String): Void = {
     if (!expectChar(m, n, pos, 91)) {
         skipValue(m, n, pos)
     } else {
@@ -257,7 +257,7 @@ def parseProtocolArray(m: Mmap, n: Int, pos: Cell Int, out: Vec String): Void = 
     }
 }
 
-def parseConstExprVal(m: Mmap, n: Int, pos: Cell Int): Option Int = {
+def parseConstExprVal(m: local Mmap, n: Int, pos: Cell Int): Option Int = {
     if (!expectChar(m, n, pos, 123)) {
         skipValue(m, n, pos);
         None
@@ -362,7 +362,7 @@ def matchesTargetPlatform(targetPlat: String, attrPlat: String): Bool =
     else attrPlat == "ios" || attrPlat == "iphoneos"
 
 def parseMethodChild(
-    m: Mmap, n: Int, pos: Cell Int, targetPlat: String,
+    m: local Mmap, n: Int, pos: Cell Int, targetPlat: String,
     params: Vec RawParam,
     retained: Cell Bool, notRetained: Cell Bool,
     consumesSelf: Cell Bool, unavailable: Cell Bool, deprecated: Cell Bool
@@ -414,7 +414,7 @@ def parseMethodChild(
     }
 }
 
-def parseObjCMethod(m: Mmap, n: Int, pos: Cell Int, targetPlat: String, catName: String): Option RawMethod = {
+def parseObjCMethod(m: local Mmap, n: Int, pos: Cell Int, targetPlat: String, catName: String): Option RawMethod = {
     if (!expectChar(m, n, pos, 123)) {
         skipValue(m, n, pos);
         None
@@ -483,7 +483,7 @@ def parseObjCMethod(m: Mmap, n: Int, pos: Cell Int, targetPlat: String, catName:
     }
 }
 
-def parseRecordField(m: Mmap, n: Int, pos: Cell Int, fields: Vec RawField): Void = {
+def parseRecordField(m: local Mmap, n: Int, pos: Cell Int, fields: Vec RawField): Void = {
     if (!expectChar(m, n, pos, 123)) {
         skipValue(m, n, pos)
     } else {
@@ -515,7 +515,7 @@ def parseRecordField(m: Mmap, n: Int, pos: Cell Int, fields: Vec RawField): Void
     }
 }
 
-def parseEnumChild(m: Mmap, n: Int, pos: Cell Int, consts: Vec RawEnumConst, isFlag: Cell Bool): Void = {
+def parseEnumChild(m: local Mmap, n: Int, pos: Cell Int, consts: Vec RawEnumConst, isFlag: Cell Bool): Void = {
     if (!expectChar(m, n, pos, 123)) {
         skipValue(m, n, pos)
     } else {
@@ -561,7 +561,7 @@ def parseEnumChild(m: Mmap, n: Int, pos: Cell Int, consts: Vec RawEnumConst, isF
     }
 }
 
-def parseTopLevelDecl(m: Mmap, n: Int, pos: Cell Int, targetPlat: String, ast: SdkAst): Void = {
+def parseTopLevelDecl(m: local Mmap, n: Int, pos: Cell Int, targetPlat: String, ast: SdkAst): Void = {
     if (!expectChar(m, n, pos, 123)) {
         skipValue(m, n, pos)
     } else {
@@ -721,7 +721,7 @@ def parseTopLevelDecl(m: Mmap, n: Int, pos: Cell Int, targetPlat: String, ast: S
 }
 
 pub def scanSdkAst(astJsonPath: String, targetPlat: String): Result SdkAst String =
-    withMmap(astJsonPath, (m: Mmap) -> {
+    withMmap(astJsonPath, (m: local Mmap) -> {
         let n = mmapLen(m);
         let pos = cell 0;
         let ast = SdkAst {
