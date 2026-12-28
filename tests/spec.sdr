@@ -19,7 +19,7 @@ use objc.{
     withBoolErrorOut, withObjErrorOut,
     stateKeyNew, stateSet, stateGet, stateClear,
     classBuilderNew, classBuilderAddMethod, classBuilderAddProtocol, classBuilderRegister,
-    objcClass, objcSel, objcReleaseRaw, idAdopt, idAdoptOpt, idRetainOpt, idForeignPtr,
+    objcClass, objcSel, objcReleaseRaw, idAdopt, idAdoptOpt, idRetainOpt, idForeignPtr, withId,
     idAdoptData, idRetainData,
     weakId, weakIdFromPtr, weakIdFromOpt, weakIdLoad, withWeakId,
     withAutoreleasePool,
@@ -27,7 +27,7 @@ use objc.{
     objcAllocateClass, objcAddMethodTyped, objcAddMethodAuto, objcRegisterClass,
     objcAttachPinned, objcClearAssocHandle, objcGetAssocHandle, objcGetAssocPinned,
     objcOnDealloc, objcScopeNew, objcScopeIsDisposed, objcScopeOnDispose, objcScopeDispose,
-    objcScopeAttach, objcScopeWithWeak, objcScopePinAssoc, objcScopeAdopt, objcScopeRetain,
+    objcScopeAttach, objcScopeWithWeak, objcScopePinAssoc, objcScopeSetAssocHandle, objcScopeAdopt, objcScopeRetain,
     objcDeallocProbe, probeIsDeallocated, probeIsAlive,
     objcBlock0,
     DispatchQoS, QosUtility, dispatchQueueSerial, dispatchSync, dispatchAsync,
@@ -342,6 +342,9 @@ def runAll(): Result Void String = withAutoreleasePool(() -> {
     let lateCalled = cell false;
     objcScopeOnDispose(sc, () -> lateCalled <- true);
     assertTrue("objcScopeOnDispose on disposed scope runs immediately", @lateCalled)?;
+    let lateH = sys.gc.pin(cell 7);
+    objcScopeSetAssocHandle(sc, immortalChild, gAssocKey, sys.gc.raw(lateH));
+    assertTrue("disposed scope unpins a late raw handle immediately", !isValid(lateH))?;
     objcReleaseRaw(immortalChild);
     assertTrue("immortalChild finally deallocated", probeIsDeallocated(immortalProbe))?;
     printLn("  [PASS] objcOnDealloc + ObjcScope (LIFO/WeakId/immortal-child/adopt/retain) + DeallocProbe");
@@ -393,7 +396,7 @@ def runAll(): Result Void String = withAutoreleasePool(() -> {
     let bManaged: Id NSObject = idAdopt(bRaw);
     let sum1 = msgSendIncBy(bManaged, sel("addDelta:"), 23);
     assertTrue("ClassBuilder + StateKey + auto-borrowed msgSendIncBy == 123 (got " + intToStr(sum1) + ")", sum1 == 123)?;
-    assertTrue("stateSet handle is valid while ObjC instance lives", isValid(stH))?;
+    assertTrue("stateSet handle is valid while ObjC instance lives", withId(bManaged, (_) -> isValid(stH)))?;
     // withObjErrorOut lifts real Foundation NSError** into Result
     let missingFile = nsString("/nonexistent_sidra_objc_spec_dir/missing.dat");
     let errRes: Result (Id NSData) (Id NSObject) = withObjErrorOut(false, (errSlot: local Ptr) ->
