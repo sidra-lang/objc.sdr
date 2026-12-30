@@ -111,7 +111,7 @@ extern "sdr_objc_get_associated_handle" def c_objc_get_assoc_handle(obj: Ptr, ke
 extern "sdr_objc_get_associated_handle" def c_objc_get_assoc_pinned(obj: Ptr, key: Ptr): GCHandle a
 extern "sdr_objc_add_dealloc_hook" def c_objc_add_dealloc_hook(obj: Ptr, tramp: Ptr, handle: Int64): Void
 extern noalloc "sdr_objc_ptr_is_null" def c_objc_ptr_is_null(p: Ptr): Int32
-extern "gc_handle_free" def c_gc_handle_free(handle: Int64): Void
+extern "rc_unpin" def c_rc_unpin(handle: Int64): Void
 
 extern noalloc "sdr_objc_block_new_0" def c_block_new_0(tramp: Ptr, handle: Int64): ForeignPtr
 extern noalloc "sdr_objc_block_new_1p" def c_block_new_1p(tramp: Ptr, handle: Int64): ForeignPtr
@@ -874,7 +874,7 @@ pub def objcScopePinAssoc(scope: ObjcScope, obj: Ptr, key: Ptr, val: a): GCHandl
 /// on `scope`. Frees `handle` immediately if `scope` is already disposed or `obj`/`key` is null.
 pub def objcScopeSetAssocHandle(scope: ObjcScope, obj: Ptr, key: Ptr, handle: Int64): Void =
     if (@scope.osDisposed || ptrIsNull(obj) || ptrIsNull(key)) {
-        if (handle != 0) c_gc_handle_free(handle)
+        if (handle != 0) c_rc_unpin(handle)
     } else {
         c_objc_set_assoc_handle(obj, key, handle);
         objcScopeWithWeak(scope, obj, (p) -> objcClearAssocHandle(p, key))
