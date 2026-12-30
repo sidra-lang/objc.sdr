@@ -394,6 +394,7 @@ def runAll(): Result Void String = withAutoreleasePool(() -> {
     let sum1 = msgSendIncBy(bManaged, sel("addDelta:"), 23);
     assertTrue("ClassBuilder + StateKey + auto-borrowed msgSendIncBy == 123 (got " + intToStr(sum1) + ")", sum1 == 123)?;
     assertTrue("stateSet handle is valid while ObjC instance lives", isValid(stH))?;
+    assertTrue("bManaged stays alive across handle check", msgSendIncBy(bManaged, sel("addDelta:"), 0) == 123)?;
     // withObjErrorOut lifts real Foundation NSError** into Result
     let missingFile = nsString("/nonexistent_sidra_objc_spec_dir/missing.dat");
     let errRes: Result (Id NSData) (Id NSObject) = withObjErrorOut(false, (errSlot: local Ptr) ->
