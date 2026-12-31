@@ -11,16 +11,18 @@ use sys.gc.{tryDeref, isValid, trim}
 use sys.ffi
 use objc.{
   Id, Ref, Sel, Class, ObjcSuper, WeakId, NSObject, NSString, NSData, ObjcScope, DeallocProbe,
+  RawPtr, RawOptPtr, OutPtr, NSRangePointer, BoolPtr, NSOperatingSystemVersion,
   StateKey, ClassBuilder,
   ObjcEncode, ObjcReturn, ObjcPtrLike, ObjcMethodSig, ObjcFields,
   objcEncode, objcEncodeReturn, objcMethodEncoding, objcMethodEncodingProxy,
   objcSelectorArity, objcEncodingArity, objcAddMethodAutoChecked,
+  objcAddClassMethod, objcAddClassMethodAuto, objcAddClassMethodAutoChecked,
   sel, cls, clsOpt, idAdoptNonNull, idRetainNonNull, unsafeCastId, rawAlloc, withObjcSuper, withRefFromRaw,
   withBoolErrorOut, withObjErrorOut,
   stateKeyNew, stateSet, stateGet, stateClear,
-  classBuilderNew, classBuilderAddMethod, classBuilderAddProtocol, classBuilderRegister,
-  objcClass, objcSel, objcReleaseRaw, idAdopt, idAdoptOpt, idRetainOpt, idForeignPtr,
-  idAdoptData, idRetainData,
+  classBuilderNew, classBuilderAddMethod, classBuilderAddClassMethod, classBuilderAddProtocol, classBuilderRegister,
+  objcClass, objcSel, objcReleaseRaw, idRetain, idAdopt, idAdoptOpt, idRetainOpt, idForeignPtr,
+  idAdoptData, idRetainData, objcPtrIsNull,
   weakId, weakIdFromPtr, weakIdFromOpt, weakIdLoad, withWeakId, withId,
   withAutoreleasePool,
   nsString, fromNSString, fromNSStringPtr, fromNSDataUtf8,
@@ -30,12 +32,14 @@ use objc.{
   objcScopeAttach, objcScopeWithWeak, objcScopePinAssoc, objcScopeAdopt, objcScopeRetain,
   objcDeallocProbe, probeIsDeallocated, probeIsAlive,
   objcBlock0, objcBlock1Ptr, objcBlock1Bool, objcBlock1I64, objcBlock3Ptr, objcBlockBoolPtr,
+  objcBlock2PtrStop, objcBlock1PtrI64Stop,
   objcBlockInvoke0, objcBlockInvoke1Ptr, objcBlockInvoke1Bool, objcBlockInvoke1I64,
-  objcAutoreleaseRaw, objcObjectGetClass,
+  objcAutoreleaseRaw, objcObjectGetClass, objcTryFinally, objcTryFinallyBlock0, objcTryCatch, objcTryCatchMsg0, objcOsVersionAtLeast,
+  utf16Length, utf8ToUtf16Offset, utf16ToUtf8Offset,
   DispatchQoS, QosUtility, dispatchQueueSerial, withDispatchQueue, dispatchIsMainThread,
   dispatchMainSync, dispatchSync, dispatchAsync, dispatchGlobalAsync,
   dispatchSemaphoreNew, dispatchSemaphoreSignal, dispatchSemaphoreWaitMs,
-  msgSend0, msgSend1I64, msgSendInt0
+  msgSend0, msgSend1I64, msgSendInt0, msgSendVoid1Ptr, msgSendVoid2Ptr
 }
 
 extern data CGPoint { x: Float, y: Float } : ObjcEncode, ObjcReturn
@@ -56,7 +60,23 @@ extern "objc_msgSend" def msgSendDataContentsErr(c: Class, s: Sel, path: local P
 extern "objc_msgSendSuper" def msgSendSuperInit(sup: local Ptr, s: Sel): Option Ptr
 extern "objc_msgSend" def msgSendTypedInit(obj: Ptr, s: Sel): Option Ptr
 extern "objc_msgSend" def msgSendIncBy(obj: local Ptr, s: Sel, delta: Int): Int
+extern "objc_msgSend" def msgSendClassRet(c: Class, s: Sel): Class
+extern "objc_msgSend" def msgSendVoidBlk(obj: local Ptr, s: Sel, blk: local Ptr): Void
+extern "objc_msgSend" def msgSendDictSetObjKey(dict: local Ptr, s: Sel, obj: local Ptr, key: local Ptr): Void
+extern "objc_msgSend" def msgSendArrAddObj(arr: local Ptr, s: Sel, obj: local Ptr): Void
+extern "objc_msgSend" def msgSendExNew(c: Class, s: Sel, name: local Ptr, reason: local Ptr, userInfo: Option Ptr): Option Ptr
+extern "objc_msgSend" def msgSendVoidNoArg(obj: local Ptr, s: Sel): Void
 extern "dispatch_get_global_queue" def c_dispatch_global_queue(ident: Int64, flags: Int64): Ptr
+
+def customLayerClassImp(self: Ptr, _cmd: Ptr): Class = {
+  let _ = (self, _cmd);
+  cls("NSString")
+}
+
+def customRangeOutImp(self: Ptr, _cmd: Ptr, r: SignedRange, outR: NSRangePointer): CGRect = {
+  let _ = (self, _cmd, r, outR);
+  CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { w: 0.0, h: 0.0 } }
+}
 extern "dispatch_sync" def c_dispatch_sync(queue: Ptr, block: local Ptr): Void
 
 def gAssocKey: Ptr = sys.ffi.allocBytes(8)
@@ -473,6 +493,139 @@ def runAll(): Result Void String = withAutoreleasePool(() -> {
   });
   assertTrue("objcAutoreleaseRaw releases when pool drains", probeIsDeallocated(autoProbe))?;
   printLn("  [PASS] Extended Blocks, DispatchSemaphore, dispatchMainSync/Global, objcAutoreleaseRaw");
+
+  // 10. Carafe Wave 0 primitives: classBuilderAddClassMethod, RawPtr/OutPtr/NSRangePointer,
+  //     objcBlock2PtrStop / objcBlock1PtrI64Stop, objcTryFinally/objcTryCatch,
+  //     objcOsVersionAtLeast, and verified UTF-16 offset helpers.
+  let pRawPtr: Proxy RawPtr = Proxy;
+  let pRawOptPtr: Proxy RawOptPtr = Proxy;
+  let pRangePtr: Proxy NSRangePointer = Proxy;
+  let pOutRange: Proxy (OutPtr SignedRange) = Proxy;
+  let pBoolPtr: Proxy BoolPtr = Proxy;
+  assertTrue("RawPtr encodes ^v", objcEncode(pRawPtr) == "^v")?;
+  assertTrue("RawOptPtr encodes ^v", objcEncode(pRawOptPtr) == "^v")?;
+  assertTrue("NSRangePointer encodes ^{_NSRange=QQ}", objcEncode(pRangePtr) == "^{_NSRange=QQ}")?;
+  assertTrue("OutPtr SignedRange encodes ^{SignedRange=qq}", objcEncode(pOutRange) == "^{SignedRange=qq}")?;
+  assertTrue("BoolPtr encodes ^B", objcEncode(pBoolPtr) == "^B")?;
+  let rangeImpEnc = objcMethodEncoding(sys.ffi.fnPtrTyped(customRangeOutImp));
+  assertTrue("NSRangePointer IMP encoding arity == 2", objcEncodingArity(rangeImpEnc) == 2)?;
+
+  match classBuilderNew("NSObject", "SidraWave0ClassMethodBox") {
+    None -> Err("classBuilderNew failed for SidraWave0ClassMethodBox"),
+    Some(b) -> {
+      classBuilderAddClassMethod(b, "layerClass", sys.ffi.fnPtrTyped(customLayerClassImp))?;
+      let _ = classBuilderRegister(b);
+      let gotCls = msgSendClassRet(cls("SidraWave0ClassMethodBox"), sel("layerClass"));
+      let Class(gotPtr) = gotCls;
+      let Class(expPtr) = cls("NSString");
+      assertTrue("classBuilderAddClassMethod +layerClass returns NSString", sys.ffi.toInt(gotPtr) == sys.ffi.toInt(expPtr))
+    },
+  }?;
+
+  // NSDictionary enumerateKeysAndObjectsUsingBlock: with objcBlock2PtrStop
+  let mdict = idAdoptNonNull(
+    match rawAlloc("NSMutableDictionary") {
+      Some(p) -> Some(msgSend0(p, objcSel("init"))),
+      None -> None,
+    },
+    "NSMutableDictionary.init"
+  );
+  let k1 = nsString("a");
+  let v1 = nsString("1");
+  let k2 = nsString("b");
+  let v2 = nsString("2");
+  let k3 = nsString("c");
+  let v3 = nsString("3");
+  msgSendDictSetObjKey(mdict, sel("setObject:forKey:"), v1, k1);
+  msgSendDictSetObjKey(mdict, sel("setObject:forKey:"), v2, k2);
+  msgSendDictSetObjKey(mdict, sel("setObject:forKey:"), v3, k3);
+  let visitedAll = cell 0;
+  let blkAll = objcBlock2PtrStop((_kp: Ptr, _vp: Ptr) -> {
+    visitedAll <- @visitedAll + 1;
+    false
+  });
+  sys.ffi.withForeign(blkAll, (bp: local Ptr) ->
+    msgSendVoidBlk(mdict, sel("enumerateKeysAndObjectsUsingBlock:"), bp)
+  );
+  assertTrue("objcBlock2PtrStop visits all 3 dict entries when returning false", @visitedAll == 3)?;
+  let visitedStop = cell 0;
+  let blkStop = objcBlock2PtrStop((_kp: Ptr, _vp: Ptr) -> {
+    visitedStop <- @visitedStop + 1;
+    true
+  });
+  sys.ffi.withForeign(blkStop, (bp: local Ptr) ->
+    msgSendVoidBlk(mdict, sel("enumerateKeysAndObjectsUsingBlock:"), bp)
+  );
+  assertTrue("objcBlock2PtrStop stops after 1 entry when returning true", @visitedStop == 1)?;
+
+  // NSArray enumerateObjectsUsingBlock: with objcBlock1PtrI64Stop
+  let marr = idAdoptNonNull(
+    match rawAlloc("NSMutableArray") {
+      Some(p) -> Some(msgSend0(p, objcSel("init"))),
+      None -> None,
+    },
+    "NSMutableArray.init"
+  );
+  msgSendArrAddObj(marr, sel("addObject:"), k1);
+  msgSendArrAddObj(marr, sel("addObject:"), k2);
+  msgSendArrAddObj(marr, sel("addObject:"), k3);
+  let arrIdxSum = cell 0;
+  let arrBlk = objcBlock1PtrI64Stop((_op: Ptr, idx: Int64) -> {
+    arrIdxSum <- @arrIdxSum + idx;
+    idx == 1
+  });
+  sys.ffi.withForeign(arrBlk, (bp: local Ptr) ->
+    msgSendVoidBlk(marr, sel("enumerateObjectsUsingBlock:"), bp)
+  );
+  assertTrue("objcBlock1PtrI64Stop stops at idx 1 (sum == 1)", @arrIdxSum == 1)?;
+
+  // objcTryFinally / objcTryFinallyBlock0 / objcTryCatchMsg0 (real NSException catch)
+  let tfSteps = cell 0;
+  objcTryFinally(() -> tfSteps <- @tfSteps + 1, () -> tfSteps <- @tfSteps + 10);
+  assertTrue("objcTryFinally normal path runs body then finally", @tfSteps == 11)?;
+
+  let blkSteps = cell 0;
+  let tryBlk = objcBlock0(() -> blkSteps <- @blkSteps + 2);
+  sys.ffi.withForeign(tryBlk, (bp: local Ptr) ->
+    objcTryFinallyBlock0(bp, () -> blkSteps <- @blkSteps + 20)
+  );
+  assertTrue("objcTryFinallyBlock0 runs block then finally", @blkSteps == 22)?;
+
+  let caughtEx = cell false;
+  let exName = nsString("SidraTestException");
+  let exReason = nsString("verify @catch NSException");
+  let didCatch = match msgSendExNew(cls("NSException"), sel("exceptionWithName:reason:userInfo:"), exName, exReason, None) {
+    Some(rawEx) -> {
+      let exId: Id NSObject = idRetain(rawEx);
+      withId(exId, (ep: local Ptr) ->
+        objcTryCatchMsg0(ep, sel("raise"), (exPtr: Ptr) -> if (!objcPtrIsNull(exPtr)) caughtEx <- true)
+      )
+    },
+    None -> false,
+  };
+  assertTrue("objcTryCatchMsg0 caught real NSException", didCatch && @caughtEx)?;
+
+  // @available runtime check
+  assertTrue("objcOsVersionAtLeast(10, 0, 0) is true on macOS", objcOsVersionAtLeast(10, 0, 0))?;
+  assertTrue("objcOsVersionAtLeast(999, 0, 0) is false", !objcOsVersionAtLeast(999, 0, 0))?;
+
+  // UTF-16 index helpers (ASCII + CJK + 4-byte Emoji surrogate pair)
+  let sample = "a中😀b";
+  // UTF-8 bytes: 'a'(1) + '中'(3) + '😀'(4) + 'b'(1) = 9 bytes
+  // UTF-16 units: 'a'(1) + '中'(1) + '😀'(2) + 'b'(1) = 5 units
+  assertTrue("utf16Length(a中😀b) == 5", utf16Length(sample) == 5)?;
+  assertTrue("utf8ToUtf16Offset(0) == 0", utf8ToUtf16Offset(sample, 0) == 0)?;
+  assertTrue("utf8ToUtf16Offset(1) == 1", utf8ToUtf16Offset(sample, 1) == 1)?;
+  assertTrue("utf8ToUtf16Offset(4) == 2", utf8ToUtf16Offset(sample, 4) == 2)?;
+  assertTrue("utf8ToUtf16Offset(8) == 4", utf8ToUtf16Offset(sample, 8) == 4)?;
+  assertTrue("utf8ToUtf16Offset(9) == 5", utf8ToUtf16Offset(sample, 9) == 5)?;
+  assertTrue("utf16ToUtf8Offset(0) == 0", utf16ToUtf8Offset(sample, 0) == 0)?;
+  assertTrue("utf16ToUtf8Offset(1) == 1", utf16ToUtf8Offset(sample, 1) == 1)?;
+  assertTrue("utf16ToUtf8Offset(2) == 4", utf16ToUtf8Offset(sample, 2) == 4)?;
+  assertTrue("utf16ToUtf8Offset(3) == 4 (never splits surrogate)", utf16ToUtf8Offset(sample, 3) == 4)?;
+  assertTrue("utf16ToUtf8Offset(4) == 8", utf16ToUtf8Offset(sample, 4) == 8)?;
+  assertTrue("utf16ToUtf8Offset(5) == 9", utf16ToUtf8Offset(sample, 5) == 9)?;
+  printLn("  [PASS] Wave 0 primitives (classMethod, OutPtr/NSRangePointer, Stop blocks, @try/@finally, @available, UTF-16)");
 
   Ok(())
 })
