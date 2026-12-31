@@ -8,9 +8,10 @@ c_sources = ["native/sdr_objc.c"]
 
 [[target.native.when]]
 os = "macos"
+c_sources = ["native/sdr_objc_eh.m"]
 link_flags = ["-lobjc", "-framework", "Foundation"]
 
 [target.ios]
-c_sources = ["native/sdr_objc.c"]
+c_sources = ["native/sdr_objc.c", "native/sdr_objc_eh.m"]
 link_flags = ["-lobjc"]
 frameworks = ["Foundation"]

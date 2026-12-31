@@ -11,7 +11,7 @@ use std.vec.{Vec, vecNew, vecLen, vecPush, vecGet, vecGetOr}
 use std.map.{Map, mapNew, mapGet, mapInsert, mapContains}
 use std.list.{listRev}
 use std.hash.{Hash}
-use ast_scan.{SdkAst, RawStruct, RawField, RawEnum, RawEnumConst, RawClass, RawMethod, RawParam}
+use ast_scan.{SdkAst, RawStruct, RawField, RawEnum, RawEnumConst, RawClass, RawProtocol, RawMethod, RawParam}
 
 pub data StructField {
   sfName: String,
@@ -34,7 +34,7 @@ pub data ParsedType {
   PtScalar { psSidra: String, psAbiKey: String, psAbiTy: String },
   PtStruct { ptSName: String },
   PtEnum { ptEName: String },
-  PtObjcObj { poClass: String, poNullable: Bool, poInstancetype: Bool },
+  PtObjcObj { poClass: String, poNullable: Bool, poInstancetype: Bool, poIsProtocol: Bool },
   PtBlock { pbSig: String, pbNullable: Bool },
   PtErrorOut,
 }
@@ -58,6 +58,8 @@ pub data GenCtx {
   gcEnumList: Vec String,
   gcClasses: Vec String,
   gcClassSet: Map String Bool,
+  gcProtoTypes: Vec String,
+  gcProtoTypeSet: Map String Bool,
   gcProtosUsed: Vec String,
   gcProtoSet: Map String Bool,
   gcNullableReturns: Map String Bool,
@@ -280,10 +282,45 @@ def addClassWithSupers(ast: SdkAst, cname: String, out: Vec String, seen: Map St
     },
   }
 
+def addProtocolWithSupers(ast: SdkAst, pname: String, out: Vec String, seen: Map String Bool): Void =
+  if (mapContains(seen, pname)) ()
+  else match mapGet(ast.astProtocols, pname) {
+    None -> (),
+    Some(rp) -> {
+      mapInsert(seen, pname, true);
+      let si = cell 0;
+      while (@si < vecLen(rp.rpSupers)) {
+        let sup = vecGetOr(rp.rpSupers, @si, "");
+        if (strLen(sup) > 0) addProtocolWithSupers(ast, sup, out, seen);
+        si <- @si + 1
+      };
+      vecPush(out, pname)
+    },
+  }
+
+def collectProtoAncestors(ast: SdkAst, pname: String, out: Vec String, seen: Map String Bool): Void =
+  if (mapContains(seen, pname)) ()
+  else {
+    mapInsert(seen, pname, true);
+    vecPush(out, pname);
+    match mapGet(ast.astProtocols, pname) {
+      Some(rp) -> {
+        let si = cell 0;
+        while (@si < vecLen(rp.rpSupers)) {
+          let sup = vecGetOr(rp.rpSupers, @si, "");
+          if (strLen(sup) > 0) collectProtoAncestors(ast, sup, out, seen);
+          si <- @si + 1
+        }
+      },
+      None -> (),
+    }
+  }
+
 pub def buildGenCtx(
   ast: SdkAst,
   modPrefix: String,
   targetClasses: List String,
+  targetModProtocols: List String,
   targetStructs: List String,
   targetEnums: List String,
   targetProtos: List String,
@@ -414,6 +451,19 @@ pub def buildGenCtx(
     }
   };
 
+  let protoTypes: Vec String = vecNew();
+  let protoTypeSet: Map String Bool = mapNew();
+  let ptc = cell targetModProtocols;
+  while (match @ptc { Nil -> false, Cons(_, _) -> true }) {
+    match @ptc {
+      Cons(pn, rest) -> {
+        addProtocolWithSupers(ast, pn, protoTypes, protoTypeSet);
+        ptc <- rest
+      },
+      Nil -> (),
+    }
+  };
+
   let enums: Map String ResolvedEnum = mapNew();
   let enumSet: Map String Bool = mapNew();
   let enumList: Vec String = vecNew();
@@ -475,6 +525,15 @@ pub def buildGenCtx(
   };
   let protosUsed: Vec String = vecNew();
   let protoSet: Map String Bool = mapNew();
+  let pti = cell 0;
+  while (@pti < vecLen(protoTypes)) {
+    let pn = vecGetOr(protoTypes, @pti, "");
+    if (!mapContains(protoSet, pn)) {
+      mapInsert(protoSet, pn, true);
+      vecPush(protosUsed, pn)
+    };
+    pti <- @pti + 1
+  };
   let pi2 = cell 0;
   while (@pi2 < vecLen(classes)) {
     let cn = vecGetOr(classes, @pi2, "");
@@ -499,7 +558,8 @@ pub def buildGenCtx(
   while (@pi3 < vecLen(protosUsed)) {
     let pn = vecGetOr(protosUsed, @pi3, "");
     match mapGet(ast.astProtocols, pn) {
-      Some(pms) -> {
+      Some(rp) -> {
+        let pms = rp.rpMethods;
         let mi = cell 0;
         while (@mi < vecLen(pms)) {
           match vecGet(pms, @mi) {
@@ -543,6 +603,8 @@ pub def buildGenCtx(
     gcEnumList: enumList,
     gcClasses: classes,
     gcClassSet: classSet,
+    gcProtoTypes: protoTypes,
+    gcProtoTypeSet: protoTypeSet,
     gcProtosUsed: protosUsed,
     gcProtoSet: protoSet,
     gcNullableReturns: nullRetSet,
@@ -562,21 +624,49 @@ def getAncestors(ctx: GenCtx, clsName: String): List String = {
   @rev
 }
 
+def extractIdProtocolName(s: String): Option String = {
+  let sp = stripSpaces(s);
+  if (strStartsWith(sp, "id<") && strEndsWith(sp, ">")) {
+    let inner = strSlice(sp, 3, strLen(sp) - 1);
+    if (isValidIdent(inner)) Some(inner) else None
+  } else None
+}
+
 def parseObjcType(ctx: GenCtx, qual: String, desug: String, ownerCls: String, isReturn: Bool): Option ParsedType = {
   let isNullable = strContains(qual, "_Nullable") || strContains(qual, "_Null_unspecified");
   let isNonnull = strContains(qual, "_Nonnull");
   let cq = cleanObjcType(qual);
   let cd = cleanObjcType(if (strLen(desug) > 0) desug else qual);
+  let spq = stripSpaces(cq);
+  let spd = stripSpaces(cd);
 
   if (cq == "void" || cd == "void") {
     if (isReturn) Some(PtScalar { psSidra: "Void", psAbiKey: "v", psAbiTy: "Void" }) else None
-  } else if (!isReturn && (stripSpaces(cq) == "NSError**" || stripSpaces(cd) == "NSError**")) {
+  } else if (spq == "void*" || spd == "void*") {
+    if (isReturn) {
+      if (isNullable) Some(PtScalar { psSidra: "Option Ptr", psAbiKey: "optr", psAbiTy: "Option Ptr" })
+      else Some(PtScalar { psSidra: "Ptr", psAbiKey: "ptr", psAbiTy: "Ptr" })
+    } else {
+      if (isNullable) Some(PtScalar { psSidra: "Option Ptr", psAbiKey: "optr", psAbiTy: "Option Ptr" })
+      else Some(PtScalar { psSidra: "local Ptr", psAbiKey: "sp", psAbiTy: "local Ptr" })
+    }
+  } else if (!isReturn && (cq == "NSRangePointer" || spq == "NSRange*" || spd == "struct_NSRange*")) {
+    if (isNullable) Some(PtScalar { psSidra: "Option Ptr", psAbiKey: "optr", psAbiTy: "Option Ptr" })
+    else Some(PtScalar { psSidra: "local Ptr", psAbiKey: "sp", psAbiTy: "local Ptr" })
+  } else if (!isReturn && (spq == "NSError**" || spd == "NSError**")) {
     Some(PtErrorOut)
   } else if (!isReturn && (strContains(cq, "(^)") || strContains(cd, "(^)"))) {
     let bn = stripSpaces(cd);
     if (bn == "void(^)(void)") Some(PtBlock { pbSig: "void0", pbNullable: isNullable })
     else if (bn == "void(^)(bool)" || bn == "void(^)(BOOL)" || bn == "void(^)(signedchar)") Some(PtBlock { pbSig: "void1bool", pbNullable: isNullable })
     else if (bn == "void(^)(id)") Some(PtBlock { pbSig: "void1ptr", pbNullable: isNullable })
+    else if (bn == "void(^)(id,id,bool*)" || bn == "void(^)(id,id,BOOL*)" || bn == "void(^)(id,id,signedchar*)"
+      || bn == "void(^)(KeyType,ObjectType,BOOL*)" || bn == "void(^)(KeyType,ObjectType,bool*)" || bn == "void(^)(KeyType,ObjectType,signedchar*)")
+      Some(PtBlock { pbSig: "void2ptr_stop", pbNullable: isNullable })
+    else if (bn == "void(^)(id,unsignedlong,bool*)" || bn == "void(^)(id,NSUInteger,BOOL*)" || bn == "void(^)(id,unsignedlong,signedchar*)"
+      || bn == "void(^)(ObjectType,unsignedlong,BOOL*)" || bn == "void(^)(ObjectType,unsignedlong,bool*)" || bn == "void(^)(ObjectType,unsignedlong,signedchar*)"
+      || bn == "void(^)(ObjectType,NSUInteger,BOOL*)")
+      Some(PtBlock { pbSig: "void1ptr_i64_stop", pbNullable: isNullable })
     else if (strStartsWith(bn, "void(^)(") && strEndsWith(bn, "*)")) {
       let inner = strSlice(bn, 8, strLen(bn) - 2);
       if (isValidIdent(inner) && mapContains(ctx.gcClassSet, inner))
@@ -618,9 +708,22 @@ def parseObjcType(ctx: GenCtx, qual: String, desug: String, ownerCls: String, is
       else if (mapContains(ctx.gcStructs, stD)) Some(PtStruct { ptSName: stD })
       else if (stD == "_NSRange" && mapContains(ctx.gcStructs, "NSRange")) Some(PtStruct { ptSName: "NSRange" })
       else if (cq == "instancetype") {
-        Some(PtObjcObj { poClass: ownerCls, poNullable: isNullable, poInstancetype: true })
-      } else if (cq == "id" || cd == "id" || strStartsWith(cq, "id<") || strStartsWith(cq, "id <")) {
-        Some(PtObjcObj { poClass: "NSObject", poNullable: isNullable || !isNonnull, poInstancetype: false })
+        let ownerIsProto = !mapContains(ctx.gcClassSet, ownerCls) && mapContains(ctx.gcProtoTypeSet, ownerCls);
+        Some(PtObjcObj { poClass: ownerCls, poNullable: isNullable, poInstancetype: true, poIsProtocol: ownerIsProto })
+      } else if (strStartsWith(spq, "id<") || strStartsWith(spd, "id<")) {
+        let pOpt = match extractIdProtocolName(cq) {
+          Some(pn) if (mapContains(ctx.gcProtoTypeSet, pn)) -> Some(pn),
+          _ -> match extractIdProtocolName(cd) {
+            Some(pn) if (mapContains(ctx.gcProtoTypeSet, pn)) -> Some(pn),
+            _ -> None,
+          },
+        };
+        match pOpt {
+          Some(pn) -> Some(PtObjcObj { poClass: pn, poNullable: isNullable || !isNonnull, poInstancetype: false, poIsProtocol: true }),
+          None -> Some(PtObjcObj { poClass: "NSObject", poNullable: isNullable || !isNonnull, poInstancetype: false, poIsProtocol: false }),
+        }
+      } else if (cq == "id" || cd == "id") {
+        Some(PtObjcObj { poClass: "NSObject", poNullable: isNullable || !isNonnull, poInstancetype: false, poIsProtocol: false })
       } else if (cq == "CGColorRef" || cq == "CGImageRef" || cq == "CGPathRef" || cq == "CGContextRef") {
         if (isNullable) Some(PtScalar { psSidra: "Option Ptr", psAbiKey: "optr", psAbiTy: "Option Ptr" })
         else Some(PtScalar { psSidra: "Ptr", psAbiKey: "ptr", psAbiTy: "Ptr" })
@@ -631,9 +734,9 @@ def parseObjcType(ctx: GenCtx, qual: String, desug: String, ownerCls: String, is
         let baseQ = if (strEndsWith(noGenQ, "*")) strTrim(strSlice(noGenQ, 0, strLen(noGenQ) - 1)) else "";
         let baseD = if (strEndsWith(noGenD, "*")) strTrim(strSlice(noGenD, 0, strLen(noGenD) - 1)) else "";
         if (isValidIdent(baseQ) && mapContains(ctx.gcClassSet, baseQ)) {
-          Some(PtObjcObj { poClass: baseQ, poNullable: isNullable || !isNonnull, poInstancetype: false })
+          Some(PtObjcObj { poClass: baseQ, poNullable: isNullable || !isNonnull, poInstancetype: false, poIsProtocol: false })
         } else if (isValidIdent(baseD) && mapContains(ctx.gcClassSet, baseD)) {
-          Some(PtObjcObj { poClass: baseD, poNullable: isNullable || !isNonnull, poInstancetype: false })
+          Some(PtObjcObj { poClass: baseD, poNullable: isNullable || !isNonnull, poInstancetype: false, poIsProtocol: false })
         } else None
       }
     }
@@ -644,7 +747,7 @@ def ptAbiKey(pt: ParsedType, isReturn: Bool): (String, String) = match pt {
   PtScalar { psSidra: _, psAbiKey, psAbiTy } -> (psAbiKey, psAbiTy),
   PtStruct { ptSName } -> ("st_" + ptSName, ptSName),
   PtEnum { ptEName } -> ("e_" + ptEName, ptEName),
-  PtObjcObj { poClass: _, poNullable: _, poInstancetype: _ } -> if (isReturn) ("optr", "Option Ptr") else ("sp", "local Ptr"),
+  PtObjcObj { poClass: _, poNullable: _, poInstancetype: _, poIsProtocol: _ } -> if (isReturn) ("optr", "Option Ptr") else ("sp", "local Ptr"),
   PtBlock { pbSig: _, pbNullable: _ } -> ("sp", "local Ptr"),
   PtErrorOut -> ("sp", "local Ptr"),
 }
@@ -784,6 +887,15 @@ pub def emitClasses(ctx: GenCtx): String = {
     };
     i <- @i + 1
   };
+  let pti = cell 0;
+  while (@pti < vecLen(ctx.gcProtoTypes)) {
+    let pn = vecGetOr(ctx.gcProtoTypes, @pti, "");
+    if (!mapContains(ctx.gcClassSet, pn)) {
+      bytesPushLine(b, "/// Phantom marker for Objective-C protocol `id<" + pn + ">`.");
+      bytesPushLine(b, "pub data " + pn + " { " + pn + "Tag }")
+    };
+    pti <- @pti + 1
+  };
   bytesPushLine(b, "");
 
   bytesPushLine(b, "// ============================================================================");
@@ -847,6 +959,29 @@ pub def emitClasses(ctx: GenCtx): String = {
   bytesPushLine(b, "");
 
   i <- 0;
+  while (@i < vecLen(ctx.gcProtoTypes)) {
+    let pn = vecGetOr(ctx.gcProtoTypes, @i, "");
+    if (!mapContains(ctx.gcClassSet, pn)) {
+      if (mapContains(ctx.gcClassSet, "NSObject")) {
+        bytesPushLine(b, "instance IsNSObject " + pn + " {}")
+      };
+      let pAncs: Vec String = vecNew();
+      let pSeen: Map String Bool = mapNew();
+      collectProtoAncestors(ctx.gcAst, pn, pAncs, pSeen);
+      let j = cell 0;
+      while (@j < vecLen(pAncs)) {
+        let apn = vecGetOr(pAncs, @j, "");
+        if (mapContains(ctx.gcProtoSet, apn)) {
+          bytesPushLine(b, "instance ConformsTo" + apn + " " + pn + " {}")
+        };
+        j <- @j + 1
+      }
+    };
+    i <- @i + 1
+  };
+  bytesPushLine(b, "");
+
+  i <- 0;
   while (@i < vecLen(ctx.gcClasses)) {
     let cn = vecGetOr(ctx.gcClasses, @i, "");
     let emittedP: Map String Bool = mapNew();
@@ -859,9 +994,17 @@ pub def emitClasses(ctx: GenCtx): String = {
               let j = cell 0;
               while (@j < vecLen(aci.rcProtocols)) {
                 let pn = vecGetOr(aci.rcProtocols, @j, "");
-                if (mapContains(ctx.gcProtoSet, pn) && !mapContains(emittedP, pn)) {
-                  mapInsert(emittedP, pn, true);
-                  bytesPushLine(b, "instance ConformsTo" + pn + " " + cn + " {}")
+                let pAncs: Vec String = vecNew();
+                let pSeen: Map String Bool = mapNew();
+                collectProtoAncestors(ctx.gcAst, pn, pAncs, pSeen);
+                let k = cell 0;
+                while (@k < vecLen(pAncs)) {
+                  let apn = vecGetOr(pAncs, @k, "");
+                  if (mapContains(ctx.gcProtoSet, apn) && !mapContains(emittedP, apn)) {
+                    mapInsert(emittedP, apn, true);
+                    bytesPushLine(b, "instance ConformsTo" + apn + " " + cn + " {}")
+                  };
+                  k <- @k + 1
                 };
                 j <- @j + 1
               }
@@ -878,7 +1021,7 @@ pub def emitClasses(ctx: GenCtx): String = {
   bytesPushLine(b, "");
 
   bytesPushLine(b, "// ============================================================================");
-  bytesPushLine(b, "// Zero-Cost Safe Upcasts (`as<Class>`)");
+  bytesPushLine(b, "// Zero-Cost Safe Upcasts (`as<Class>` / `as<Protocol>`)");
   bytesPushLine(b, "// ============================================================================");
   bytesPushLine(b, "");
 
@@ -887,6 +1030,15 @@ pub def emitClasses(ctx: GenCtx): String = {
     let cn = vecGetOr(ctx.gcClasses, @i, "");
     bytesPushLine(b, "/// Zero-cost subtype-checked upcast to `Id " + cn + "`.");
     bytesPushLine(b, "pub def (Is" + cn + " a) => as" + cn + "(obj: Id a): Id " + cn + " = unsafeCastId(obj)");
+    i <- @i + 1
+  };
+  i <- 0;
+  while (@i < vecLen(ctx.gcProtoTypes)) {
+    let pn = vecGetOr(ctx.gcProtoTypes, @i, "");
+    if (!mapContains(ctx.gcClassSet, pn)) {
+      bytesPushLine(b, "/// Zero-cost protocol-checked upcast to `Id " + pn + "`.");
+      bytesPushLine(b, "pub def (ConformsTo" + pn + " a) => as" + pn + "(obj: Id a): Id " + pn + " = unsafeCastId(obj)")
+    };
     i <- @i + 1
   };
   bytesToString(b)
@@ -904,6 +1056,7 @@ def isReservedParamName(s: String): Bool =
   || s == "idAdoptOpt" || s == "idRetainOpt" || s == "rawAlloc"
   || s == "withBoolErrorOut" || s == "withObjErrorOut"
   || s == "objcBlock0" || s == "objcBlock1Bool" || s == "objcBlock1Ptr"
+  || s == "objcBlock2PtrStop" || s == "objcBlock1PtrI64Stop"
   || s == "Some" || s == "None" || s == "Ok" || s == "Err"
 
 def isSkippedSelector(selName: String): Bool =
@@ -970,11 +1123,15 @@ def ensureExtern(
 def blockHelperForSig(sig: String): String =
   if (sig == "void1bool") "objcBlock1Bool"
   else if (sig == "void1ptr") "objcBlock1Ptr"
+  else if (sig == "void2ptr_stop") "objcBlock2PtrStop"
+  else if (sig == "void1ptr_i64_stop") "objcBlock1PtrI64Stop"
   else "objcBlock0"
 
 def blockSidraTypeForSig(sig: String): String =
   if (sig == "void1bool") "Bool -> Void"
   else if (sig == "void1ptr") "Ptr -> Void"
+  else if (sig == "void2ptr_stop") "(Ptr, Ptr) -> Bool"
+  else if (sig == "void1ptr_i64_stop") "(Ptr, Int64) -> Bool"
   else "() -> Void"
 
 def buildCallExpr(
@@ -1065,10 +1222,275 @@ def buildCallExpr(
     }
   }
 
+def emitOwnerMethods(
+  ctx: GenCtx,
+  ownerName: String,
+  isProtocolOwner: Bool,
+  mList: Vec RawMethod,
+  externMap: Map String String,
+  externOrder: Vec String,
+  bodyBuf: Bytes,
+  usedFnNames: Map String Bool,
+  stats: EmitStats
+): Void = {
+  let clsPrefix = lowerCamelPrefix(ownerName);
+  let j = cell 0;
+  while (@j < vecLen(mList)) {
+    match vecGet(mList, @j) {
+      None -> (),
+      Some(m) -> if (!isSkippedSelector(m.rmSel) && (!isProtocolOwner || m.rmIsInstance)) {
+        match parseObjcType(ctx, m.rmRetQual, m.rmRetDesug, ownerName, true) {
+          None -> (),
+          Some(rawRetPt) -> {
+            let retPt = if (mapContains(ctx.gcNullableReturns, ownerName + "." + m.rmSel)) match rawRetPt {
+              PtObjcObj { poClass, poNullable: _, poInstancetype, poIsProtocol } ->
+                PtObjcObj { poClass: poClass, poNullable: true, poInstancetype: poInstancetype, poIsProtocol: poIsProtocol },
+              other -> other,
+            } else rawRetPt;
+            let pTypes: Vec (String, ParsedType) = vecNew();
+            let ok = cell true;
+            let pi = cell 0;
+            while (@ok && @pi < vecLen(m.rmParams)) {
+              match vecGet(m.rmParams, @pi) {
+                Some(p) -> match parseObjcType(ctx, p.rpQual, p.rpDesug, ownerName, false) {
+                  Some(pt) -> {
+                    let pnm = sanitizeIdent(if (strLen(p.rpName) > 0) p.rpName else "arg" + intToStr(@pi));
+                    vecPush(pTypes, (pnm, pt))
+                  },
+                  None -> ok <- false,
+                },
+                None -> ok <- false,
+              };
+              pi <- @pi + 1
+            };
+            if (@ok) {
+              let nParams = vecLen(pTypes);
+              let errCount = cell 0;
+              let lastIsErr = cell false;
+              let nullBranchCount = cell 0;
+              let hasBlock = cell false;
+              let k = cell 0;
+              while (@k < nParams) {
+                match vecGet(pTypes, @k) {
+                  Some((_, pt)) -> match pt {
+                    PtErrorOut -> {
+                      errCount <- @errCount + 1;
+                      if (@k == nParams - 1) lastIsErr <- true
+                    },
+                    PtObjcObj { poClass: _, poNullable, poInstancetype: _, poIsProtocol: _ } ->
+                      if (poNullable) nullBranchCount <- @nullBranchCount + 1,
+                    PtBlock { pbSig: _, pbNullable } -> {
+                      hasBlock <- true;
+                      if (pbNullable) nullBranchCount <- @nullBranchCount + 1
+                    },
+                    _ -> (),
+                  },
+                  None -> (),
+                };
+                k <- @k + 1
+              };
+              let errOk = @errCount == 0 || (@errCount == 1 && @lastIsErr && match retPt {
+                PtScalar { psSidra, psAbiKey: _, psAbiTy: _ } -> psSidra == "Bool",
+                PtObjcObj { poClass: _, poNullable: _, poInstancetype: _, poIsProtocol: _ } -> true,
+                _ -> false,
+              });
+              if (errOk && @nullBranchCount <= 3) {
+                let hasErrOut = @errCount == 1;
+                let isFusedInit = !isProtocolOwner && m.rmIsInstance && m.rmConsumesSelf && strStartsWith(m.rmSel, "init");
+                let baseNm0 = clsPrefix + selectorToCamel(m.rmSel);
+                let fnBase =
+                  if (!mapContains(usedFnNames, baseNm0)) baseNm0
+                  else baseNm0 + (if (m.rmIsInstance) "Inst" else "Class");
+                if (!mapContains(usedFnNames, fnBase)) {
+                  mapInsert(usedFnNames, fnBase, true);
+
+                  let constraintsRev = cell Nil;
+                  let sidraParamsRev = cell Nil;
+                  let tvarIdx = cell 0;
+                  if (m.rmIsInstance && !isFusedInit) {
+                    let recvCstr = if (isProtocolOwner) "ConformsTo" + ownerName + " r0" else "Is" + ownerName + " r0";
+                    constraintsRev <- Cons(recvCstr, @constraintsRev);
+                    sidraParamsRev <- Cons("self: local (Ref r0)", @sidraParamsRev)
+                  };
+
+                  let effLen = if (hasErrOut) nParams - 1 else nParams;
+                  let usedP: Map String Bool = mapNew();
+                  let pMeta: Vec ParamEmit = vecNew();
+                  let pIdx = cell 0;
+                  while (@pIdx < effLen) {
+                    match vecGet(pTypes, @pIdx) {
+                      Some((rawNm, pt)) -> {
+                        let pnm = cell rawNm;
+                        while (isReservedParamName(@pnm) || mapContains(usedP, @pnm)) {
+                          pnm <- @pnm + "_"
+                        };
+                        mapInsert(usedP, @pnm, true);
+                        match pt {
+                          PtObjcObj { poClass, poNullable, poInstancetype: _, poIsProtocol } ->
+                            if (poNullable) {
+                              sidraParamsRev <- Cons(@pnm + ": Option (Id " + poClass + ")", @sidraParamsRev);
+                              vecPush(pMeta, ParamEmit { peName: @pnm, peType: pt, peMode: "opt_id" })
+                            } else {
+                              tvarIdx <- @tvarIdx + 1;
+                              let tv = "a" + intToStr(@tvarIdx);
+                              let pCstr = if (poIsProtocol && !mapContains(ctx.gcClassSet, poClass))
+                                "ConformsTo" + poClass + " " + tv
+                              else "Is" + poClass + " " + tv;
+                              constraintsRev <- Cons(pCstr, @constraintsRev);
+                              sidraParamsRev <- Cons(@pnm + ": local (Ref " + tv + ")", @sidraParamsRev);
+                              vecPush(pMeta, ParamEmit { peName: @pnm, peType: pt, peMode: "ref" })
+                            },
+                          PtBlock { pbSig, pbNullable } -> {
+                            let bTy = blockSidraTypeForSig(pbSig);
+                            if (pbNullable) {
+                              sidraParamsRev <- Cons(@pnm + ": Option (" + bTy + ")", @sidraParamsRev);
+                              vecPush(pMeta, ParamEmit { peName: @pnm, peType: pt, peMode: "opt_blk" })
+                            } else {
+                              sidraParamsRev <- Cons(@pnm + ": " + bTy, @sidraParamsRev);
+                              vecPush(pMeta, ParamEmit { peName: @pnm, peType: pt, peMode: "blk" })
+                            }
+                          },
+                          PtScalar { psSidra, psAbiKey: _, psAbiTy: _ } -> {
+                            sidraParamsRev <- Cons(@pnm + ": " + psSidra, @sidraParamsRev);
+                            vecPush(pMeta, ParamEmit { peName: @pnm, peType: pt, peMode: "direct" })
+                          },
+                          PtStruct { ptSName } -> {
+                            sidraParamsRev <- Cons(@pnm + ": " + ptSName, @sidraParamsRev);
+                            vecPush(pMeta, ParamEmit { peName: @pnm, peType: pt, peMode: "direct" })
+                          },
+                          PtEnum { ptEName } -> {
+                            sidraParamsRev <- Cons(@pnm + ": " + ptEName, @sidraParamsRev);
+                            vecPush(pMeta, ParamEmit { peName: @pnm, peType: pt, peMode: "direct" })
+                          },
+                          PtErrorOut -> (),
+                        }
+                      },
+                      None -> (),
+                    };
+                    pIdx <- @pIdx + 1
+                  };
+
+                  let sidraRet =
+                    if (hasErrOut) match retPt {
+                      PtScalar { psSidra: _, psAbiKey: _, psAbiTy: _ } -> "Result Void (Id NSError)",
+                      PtObjcObj { poClass, poNullable: _, poInstancetype: _, poIsProtocol: _ } -> "Result (Id " + poClass + ") (Id NSError)",
+                      _ -> "Result Void (Id NSError)",
+                    } else match retPt {
+                      PtObjcObj { poClass, poNullable, poInstancetype: _, poIsProtocol: _ } -> {
+                        let tgtCls = if (isFusedInit) ownerName else poClass;
+                        if (poNullable) "Option (Id " + tgtCls + ")" else "Id " + tgtCls
+                      },
+                      PtScalar { psSidra, psAbiKey: _, psAbiTy: _ } -> psSidra,
+                      PtStruct { ptSName } -> ptSName,
+                      PtEnum { ptEName } -> ptEName,
+                      _ -> "Void",
+                    };
+
+                  let recvAbi = if (isFusedInit) "Ptr" else if (m.rmIsInstance) "local Ptr" else "Class";
+                  let recvExpr = if (isFusedInit) "rawObj" else if (m.rmIsInstance) "selfPtr" else "cls(\"" + ownerName + "\")";
+                  let retAbi = ptAbiKey(retPt, true);
+
+                  let ownTag = if (m.rmRetained || isFusedInit) "+1 owned" else "+0 borrowed";
+                  let sigKind = if (isFusedInit) "fused alloc+" else if (m.rmIsInstance) "-" else "+";
+                  let ownerDoc = if (isProtocolOwner) "id<" + ownerName + ">" else ownerName;
+                  let catNote = if (strLen(m.rmCategory) > 0) " (category `" + m.rmCategory + "`)" else "";
+                  bytesPushLine(bodyBuf, "/// `" + sigKind + "[" + ownerDoc + " " + m.rmSel + "]`" + catNote + " — `" + m.rmRetQual + "` (" + ownTag + ").");
+
+                  let cList = listRev(@constraintsRev);
+                  let cPrefix = match cList {
+                    Nil -> "",
+                    _ -> "(" + strJoin(cList, ", ") + ") => ",
+                  };
+                  let header = "pub def " + cPrefix + fnBase + "(" + strJoin(listRev(@sidraParamsRev), ", ") + "): " + sidraRet + " =";
+
+                  if (isFusedInit) {
+                    let inner = buildCallExpr(externMap, externOrder, recvAbi, recvExpr, m.rmSel, retAbi, hasErrOut, pMeta, 0, Nil, Nil, "            ");
+                    bytesPushLine(bodyBuf, header + " {");
+                    bytesPushLine(bodyBuf, "    match rawAlloc(\"" + ownerName + "\") {");
+                    if (hasErrOut) {
+                      bytesPushLine(bodyBuf, "        None -> panic(\"ObjC alloc failed for " + ownerName + "\"),");
+                      bytesPushLine(bodyBuf, "        Some(rawObj) -> withObjErrorOut(true, (errSlot: local Ptr) ->");
+                      bytesPushLine(bodyBuf, inner);
+                      bytesPushLine(bodyBuf, "        ),")
+                    } else match retPt {
+                      PtObjcObj { poClass: _, poNullable, poInstancetype: _, poIsProtocol: _ } if (poNullable) -> {
+                        bytesPushLine(bodyBuf, "        None -> None,");
+                        bytesPushLine(bodyBuf, "        Some(rawObj) -> idAdoptOpt(");
+                        bytesPushLine(bodyBuf, inner);
+                        bytesPushLine(bodyBuf, "        ),")
+                      },
+                      _ -> {
+                        bytesPushLine(bodyBuf, "        None -> panic(\"ObjC alloc failed for " + ownerName + "\"),");
+                        bytesPushLine(bodyBuf, "        Some(rawObj) -> idAdoptNonNull(");
+                        bytesPushLine(bodyBuf, inner + ",");
+                        bytesPushLine(bodyBuf, "            \"" + ownerName + "." + m.rmSel + "\"");
+                        bytesPushLine(bodyBuf, "        ),")
+                      },
+                    };
+                    bytesPushLine(bodyBuf, "    }");
+                    bytesPushLine(bodyBuf, "}");
+                    stats.stInits <- @(stats.stInits) + 1
+                  } else {
+                    bytesPushLine(bodyBuf, header + " {");
+                    if (m.rmIsInstance) bytesPushLine(bodyBuf, "    let Ref(selfPtr) = self;");
+                    if (hasErrOut) {
+                      let inner = buildCallExpr(externMap, externOrder, recvAbi, recvExpr, m.rmSel, retAbi, true, pMeta, 0, Nil, Nil, "        ");
+                      match retPt {
+                        PtScalar { psSidra: _, psAbiKey: _, psAbiTy: _ } -> {
+                          bytesPushLine(bodyBuf, "    withBoolErrorOut((errSlot: local Ptr) ->");
+                          bytesPushLine(bodyBuf, inner);
+                          bytesPushLine(bodyBuf, "    )")
+                        },
+                        _ -> {
+                          let rFlag = if (m.rmRetained) "true" else "false";
+                          bytesPushLine(bodyBuf, "    withObjErrorOut(" + rFlag + ", (errSlot: local Ptr) ->");
+                          bytesPushLine(bodyBuf, inner);
+                          bytesPushLine(bodyBuf, "    )")
+                        },
+                      };
+                      stats.stErrors <- @(stats.stErrors) + 1
+                    } else match retPt {
+                      PtObjcObj { poClass: _, poNullable, poInstancetype: _, poIsProtocol: _ } -> {
+                        let inner = buildCallExpr(externMap, externOrder, recvAbi, recvExpr, m.rmSel, retAbi, false, pMeta, 0, Nil, Nil, "        ");
+                        if (poNullable) {
+                          let wFn = if (m.rmRetained) "idAdoptOpt" else "idRetainOpt";
+                          bytesPushLine(bodyBuf, "    " + wFn + "(");
+                          bytesPushLine(bodyBuf, inner);
+                          bytesPushLine(bodyBuf, "    )")
+                        } else {
+                          let wFn = if (m.rmRetained) "idAdoptNonNull" else "idRetainNonNull";
+                          bytesPushLine(bodyBuf, "    " + wFn + "(");
+                          bytesPushLine(bodyBuf, inner + ",");
+                          bytesPushLine(bodyBuf, "        \"" + ownerName + "." + m.rmSel + "\"");
+                          bytesPushLine(bodyBuf, "    )")
+                        }
+                      },
+                      _ -> {
+                        let inner = buildCallExpr(externMap, externOrder, recvAbi, recvExpr, m.rmSel, retAbi, false, pMeta, 0, Nil, Nil, "    ");
+                        bytesPushLine(bodyBuf, inner)
+                      },
+                    };
+                    bytesPushLine(bodyBuf, "}")
+                  };
+                  bytesPushLine(bodyBuf, "");
+                  if (@hasBlock) stats.stBlocks <- @(stats.stBlocks) + 1;
+                  stats.stMethods <- @(stats.stMethods) + 1
+                }
+              }
+            }
+          },
+        }
+      },
+    };
+    j <- @j + 1
+  }
+}
+
 pub def emitFrameworkModule(
   ctx: GenCtx,
   modTitle: String,
-  modClasses: List String
+  modClasses: List String,
+  modProtocols: List String
 ): (String, EmitStats) = {
   let externMap: Map String String = mapNew();
   let externOrder: Vec String = vecNew();
@@ -1093,7 +1515,6 @@ pub def emitFrameworkModule(
             None -> (),
             Some(ci) -> {
               stats.stClasses <- @(stats.stClasses) + 1;
-              let clsPrefix = lowerCamelPrefix(cn);
               bytesPushLine(bodyBuf, "// ----------------------------------------------------------------------------");
               bytesPushLine(bodyBuf, "// " + cn);
               bytesPushLine(bodyBuf, "// ----------------------------------------------------------------------------");
@@ -1149,7 +1570,8 @@ pub def emitFrameworkModule(
                 let pn = vecGetOr(ci.rcProtocols, @pIdxProto, "");
                 if (mapContains(ctx.gcProtoSet, pn)) {
                   match mapGet(ctx.gcAst.astProtocols, pn) {
-                    Some(pms) -> {
+                    Some(rp) -> {
+                      let pms = rp.rpMethods;
                       let pmi = cell 0;
                       while (@pmi < vecLen(pms)) {
                         match vecGet(pms, @pmi) {
@@ -1171,251 +1593,30 @@ pub def emitFrameworkModule(
                 pIdxProto <- @pIdxProto + 1
               };
 
-              let j = cell 0;
-              while (@j < vecLen(mList)) {
-                match vecGet(mList, @j) {
-                  None -> (),
-                  Some(m) -> if (!isSkippedSelector(m.rmSel)) {
-                    match parseObjcType(ctx, m.rmRetQual, m.rmRetDesug, cn, true) {
-                      None -> (),
-                      Some(rawRetPt) -> {
-                        let retPt = if (mapContains(ctx.gcNullableReturns, cn + "." + m.rmSel)) match rawRetPt {
-                          PtObjcObj { poClass, poNullable: _, poInstancetype } ->
-                            PtObjcObj { poClass: poClass, poNullable: true, poInstancetype: poInstancetype },
-                          other -> other,
-                        } else rawRetPt;
-                        let pTypes: Vec (String, ParsedType) = vecNew();
-                        let ok = cell true;
-                        let pi = cell 0;
-                        while (@ok && @pi < vecLen(m.rmParams)) {
-                          match vecGet(m.rmParams, @pi) {
-                            Some(p) -> match parseObjcType(ctx, p.rpQual, p.rpDesug, cn, false) {
-                              Some(pt) -> {
-                                let pnm = sanitizeIdent(if (strLen(p.rpName) > 0) p.rpName else "arg" + intToStr(@pi));
-                                vecPush(pTypes, (pnm, pt))
-                              },
-                              None -> ok <- false,
-                            },
-                            None -> ok <- false,
-                          };
-                          pi <- @pi + 1
-                        };
-                        if (@ok) {
-                          let nParams = vecLen(pTypes);
-                          let errCount = cell 0;
-                          let lastIsErr = cell false;
-                          let nullBranchCount = cell 0;
-                          let hasBlock = cell false;
-                          let k = cell 0;
-                          while (@k < nParams) {
-                            match vecGet(pTypes, @k) {
-                              Some((_, pt)) -> match pt {
-                                PtErrorOut -> {
-                                  errCount <- @errCount + 1;
-                                  if (@k == nParams - 1) lastIsErr <- true
-                                },
-                                PtObjcObj { poClass: _, poNullable, poInstancetype: _ } ->
-                                  if (poNullable) nullBranchCount <- @nullBranchCount + 1,
-                                PtBlock { pbSig: _, pbNullable } -> {
-                                  hasBlock <- true;
-                                  if (pbNullable) nullBranchCount <- @nullBranchCount + 1
-                                },
-                                _ -> (),
-                              },
-                              None -> (),
-                            };
-                            k <- @k + 1
-                          };
-                          let errOk = @errCount == 0 || (@errCount == 1 && @lastIsErr && match retPt {
-                            PtScalar { psSidra, psAbiKey: _, psAbiTy: _ } -> psSidra == "Bool",
-                            PtObjcObj { poClass: _, poNullable: _, poInstancetype: _ } -> true,
-                            _ -> false,
-                          });
-                          if (errOk && @nullBranchCount <= 3) {
-                            let hasErrOut = @errCount == 1;
-                            let isFusedInit = m.rmIsInstance && m.rmConsumesSelf && strStartsWith(m.rmSel, "init");
-                            let baseNm0 = clsPrefix + selectorToCamel(m.rmSel);
-                            let fnBase =
-                              if (!mapContains(usedFnNames, baseNm0)) baseNm0
-                              else baseNm0 + (if (m.rmIsInstance) "Inst" else "Class");
-                            if (!mapContains(usedFnNames, fnBase)) {
-                              mapInsert(usedFnNames, fnBase, true);
+              emitOwnerMethods(ctx, cn, false, mList, externMap, externOrder, bodyBuf, usedFnNames, stats)
+            },
+          }
+        }
+      },
+      Nil -> (),
+    }
+  };
 
-                              let constraintsRev = cell Nil;
-                              let sidraParamsRev = cell Nil;
-                              let tvarIdx = cell 0;
-                              if (m.rmIsInstance && !isFusedInit) {
-                                constraintsRev <- Cons("Is" + cn + " r0", @constraintsRev);
-                                sidraParamsRev <- Cons("self: local (Ref r0)", @sidraParamsRev)
-                              };
-
-                              let effLen = if (hasErrOut) nParams - 1 else nParams;
-                              let usedP: Map String Bool = mapNew();
-                              let pMeta: Vec ParamEmit = vecNew();
-                              let pIdx = cell 0;
-                              while (@pIdx < effLen) {
-                                match vecGet(pTypes, @pIdx) {
-                                  Some((rawNm, pt)) -> {
-                                    let pnm = cell rawNm;
-                                    while (isReservedParamName(@pnm) || mapContains(usedP, @pnm)) {
-                                      pnm <- @pnm + "_"
-                                    };
-                                    mapInsert(usedP, @pnm, true);
-                                    match pt {
-                                      PtObjcObj { poClass, poNullable, poInstancetype: _ } ->
-                                        if (poNullable) {
-                                          sidraParamsRev <- Cons(@pnm + ": Option (Id " + poClass + ")", @sidraParamsRev);
-                                          vecPush(pMeta, ParamEmit { peName: @pnm, peType: pt, peMode: "opt_id" })
-                                        } else {
-                                          tvarIdx <- @tvarIdx + 1;
-                                          let tv = "a" + intToStr(@tvarIdx);
-                                          constraintsRev <- Cons("Is" + poClass + " " + tv, @constraintsRev);
-                                          sidraParamsRev <- Cons(@pnm + ": local (Ref " + tv + ")", @sidraParamsRev);
-                                          vecPush(pMeta, ParamEmit { peName: @pnm, peType: pt, peMode: "ref" })
-                                        },
-                                      PtBlock { pbSig, pbNullable } -> {
-                                        let bTy = blockSidraTypeForSig(pbSig);
-                                        if (pbNullable) {
-                                          sidraParamsRev <- Cons(@pnm + ": Option (" + bTy + ")", @sidraParamsRev);
-                                          vecPush(pMeta, ParamEmit { peName: @pnm, peType: pt, peMode: "opt_blk" })
-                                        } else {
-                                          sidraParamsRev <- Cons(@pnm + ": " + bTy, @sidraParamsRev);
-                                          vecPush(pMeta, ParamEmit { peName: @pnm, peType: pt, peMode: "blk" })
-                                        }
-                                      },
-                                      PtScalar { psSidra, psAbiKey: _, psAbiTy: _ } -> {
-                                        sidraParamsRev <- Cons(@pnm + ": " + psSidra, @sidraParamsRev);
-                                        vecPush(pMeta, ParamEmit { peName: @pnm, peType: pt, peMode: "direct" })
-                                      },
-                                      PtStruct { ptSName } -> {
-                                        sidraParamsRev <- Cons(@pnm + ": " + ptSName, @sidraParamsRev);
-                                        vecPush(pMeta, ParamEmit { peName: @pnm, peType: pt, peMode: "direct" })
-                                      },
-                                      PtEnum { ptEName } -> {
-                                        sidraParamsRev <- Cons(@pnm + ": " + ptEName, @sidraParamsRev);
-                                        vecPush(pMeta, ParamEmit { peName: @pnm, peType: pt, peMode: "direct" })
-                                      },
-                                      PtErrorOut -> (),
-                                    }
-                                  },
-                                  None -> (),
-                                };
-                                pIdx <- @pIdx + 1
-                              };
-
-                              let sidraRet =
-                                if (hasErrOut) match retPt {
-                                  PtScalar { psSidra: _, psAbiKey: _, psAbiTy: _ } -> "Result Void (Id NSError)",
-                                  PtObjcObj { poClass, poNullable: _, poInstancetype: _ } -> "Result (Id " + poClass + ") (Id NSError)",
-                                  _ -> "Result Void (Id NSError)",
-                                } else match retPt {
-                                  PtObjcObj { poClass, poNullable, poInstancetype: _ } -> {
-                                    let tgtCls = if (isFusedInit) cn else poClass;
-                                    if (poNullable) "Option (Id " + tgtCls + ")" else "Id " + tgtCls
-                                  },
-                                  PtScalar { psSidra, psAbiKey: _, psAbiTy: _ } -> psSidra,
-                                  PtStruct { ptSName } -> ptSName,
-                                  PtEnum { ptEName } -> ptEName,
-                                  _ -> "Void",
-                                };
-
-                              let recvAbi = if (isFusedInit) "Ptr" else if (m.rmIsInstance) "local Ptr" else "Class";
-                              let recvExpr = if (isFusedInit) "rawObj" else if (m.rmIsInstance) "selfPtr" else "cls(\"" + cn + "\")";
-                              let retAbi = ptAbiKey(retPt, true);
-
-                              let ownTag = if (m.rmRetained || isFusedInit) "+1 owned" else "+0 borrowed";
-                              let sigKind = if (isFusedInit) "fused alloc+" else if (m.rmIsInstance) "-" else "+";
-                              let catNote = if (strLen(m.rmCategory) > 0) " (category `" + m.rmCategory + "`)" else "";
-                              bytesPushLine(bodyBuf, "/// `" + sigKind + "[" + cn + " " + m.rmSel + "]`" + catNote + " — `" + m.rmRetQual + "` (" + ownTag + ").");
-
-                              let cList = listRev(@constraintsRev);
-                              let cPrefix = match cList {
-                                Nil -> "",
-                                _ -> "(" + strJoin(cList, ", ") + ") => ",
-                              };
-                              let header = "pub def " + cPrefix + fnBase + "(" + strJoin(listRev(@sidraParamsRev), ", ") + "): " + sidraRet + " =";
-
-                              if (isFusedInit) {
-                                let inner = buildCallExpr(externMap, externOrder, recvAbi, recvExpr, m.rmSel, retAbi, hasErrOut, pMeta, 0, Nil, Nil, "            ");
-                                bytesPushLine(bodyBuf, header + " {");
-                                bytesPushLine(bodyBuf, "    match rawAlloc(\"" + cn + "\") {");
-                                if (hasErrOut) {
-                                  bytesPushLine(bodyBuf, "        None -> panic(\"ObjC alloc failed for " + cn + "\"),");
-                                  bytesPushLine(bodyBuf, "        Some(rawObj) -> withObjErrorOut(true, (errSlot: local Ptr) ->");
-                                  bytesPushLine(bodyBuf, inner);
-                                  bytesPushLine(bodyBuf, "        ),")
-                                } else match retPt {
-                                  PtObjcObj { poClass: _, poNullable, poInstancetype: _ } if (poNullable) -> {
-                                    bytesPushLine(bodyBuf, "        None -> None,");
-                                    bytesPushLine(bodyBuf, "        Some(rawObj) -> idAdoptOpt(");
-                                    bytesPushLine(bodyBuf, inner);
-                                    bytesPushLine(bodyBuf, "        ),")
-                                  },
-                                  _ -> {
-                                    bytesPushLine(bodyBuf, "        None -> panic(\"ObjC alloc failed for " + cn + "\"),");
-                                    bytesPushLine(bodyBuf, "        Some(rawObj) -> idAdoptNonNull(");
-                                    bytesPushLine(bodyBuf, inner + ",");
-                                    bytesPushLine(bodyBuf, "            \"" + cn + "." + m.rmSel + "\"");
-                                    bytesPushLine(bodyBuf, "        ),")
-                                  },
-                                };
-                                bytesPushLine(bodyBuf, "    }");
-                                bytesPushLine(bodyBuf, "}");
-                                stats.stInits <- @(stats.stInits) + 1
-                              } else {
-                                bytesPushLine(bodyBuf, header + " {");
-                                if (m.rmIsInstance) bytesPushLine(bodyBuf, "    let Ref(selfPtr) = self;");
-                                if (hasErrOut) {
-                                  let inner = buildCallExpr(externMap, externOrder, recvAbi, recvExpr, m.rmSel, retAbi, true, pMeta, 0, Nil, Nil, "        ");
-                                  match retPt {
-                                    PtScalar { psSidra: _, psAbiKey: _, psAbiTy: _ } -> {
-                                      bytesPushLine(bodyBuf, "    withBoolErrorOut((errSlot: local Ptr) ->");
-                                      bytesPushLine(bodyBuf, inner);
-                                      bytesPushLine(bodyBuf, "    )")
-                                    },
-                                    _ -> {
-                                      let rFlag = if (m.rmRetained) "true" else "false";
-                                      bytesPushLine(bodyBuf, "    withObjErrorOut(" + rFlag + ", (errSlot: local Ptr) ->");
-                                      bytesPushLine(bodyBuf, inner);
-                                      bytesPushLine(bodyBuf, "    )")
-                                    },
-                                  };
-                                  stats.stErrors <- @(stats.stErrors) + 1
-                                } else match retPt {
-                                  PtObjcObj { poClass: _, poNullable, poInstancetype: _ } -> {
-                                    let inner = buildCallExpr(externMap, externOrder, recvAbi, recvExpr, m.rmSel, retAbi, false, pMeta, 0, Nil, Nil, "        ");
-                                    if (poNullable) {
-                                      let wFn = if (m.rmRetained) "idAdoptOpt" else "idRetainOpt";
-                                      bytesPushLine(bodyBuf, "    " + wFn + "(");
-                                      bytesPushLine(bodyBuf, inner);
-                                      bytesPushLine(bodyBuf, "    )")
-                                    } else {
-                                      let wFn = if (m.rmRetained) "idAdoptNonNull" else "idRetainNonNull";
-                                      bytesPushLine(bodyBuf, "    " + wFn + "(");
-                                      bytesPushLine(bodyBuf, inner + ",");
-                                      bytesPushLine(bodyBuf, "        \"" + cn + "." + m.rmSel + "\"");
-                                      bytesPushLine(bodyBuf, "    )")
-                                    }
-                                  },
-                                  _ -> {
-                                    let inner = buildCallExpr(externMap, externOrder, recvAbi, recvExpr, m.rmSel, retAbi, false, pMeta, 0, Nil, Nil, "    ");
-                                    bytesPushLine(bodyBuf, inner)
-                                  },
-                                };
-                                bytesPushLine(bodyBuf, "}")
-                              };
-                              bytesPushLine(bodyBuf, "");
-                              if (@hasBlock) stats.stBlocks <- @(stats.stBlocks) + 1;
-                              stats.stMethods <- @(stats.stMethods) + 1
-                            }
-                          }
-                        }
-                      },
-                    }
-                  },
-                };
-                j <- @j + 1
-              }
+  let pCur = cell modProtocols;
+  while (match @pCur { Nil -> false, Cons(_, _) -> true }) {
+    match @pCur {
+      Cons(pn, restProtos) -> {
+        pCur <- restProtos;
+        if (mapContains(ctx.gcProtoTypeSet, pn)) {
+          match mapGet(ctx.gcAst.astProtocols, pn) {
+            None -> (),
+            Some(rp) -> {
+              stats.stClasses <- @(stats.stClasses) + 1;
+              bytesPushLine(bodyBuf, "// ----------------------------------------------------------------------------");
+              bytesPushLine(bodyBuf, "// @protocol " + pn);
+              bytesPushLine(bodyBuf, "// ----------------------------------------------------------------------------");
+              bytesPushLine(bodyBuf, "");
+              emitOwnerMethods(ctx, pn, true, rp.rpMethods, externMap, externOrder, bodyBuf, usedFnNames, stats)
             },
           }
         }
@@ -1431,7 +1632,7 @@ pub def emitFrameworkModule(
   bytesPushLine(out, "");
   bytesPushLine(out, "use std.option.{Option, Some, None}");
   bytesPushLine(out, "use std.result.{Result, Ok, Err}");
-  bytesPushLine(out, "use objc.{Id, Ref, Sel, Class, sel, selOptToPtr, cls, idAdoptNonNull, idRetainNonNull, idAdoptOpt, idRetainOpt, rawAlloc, withBoolErrorOut, withObjErrorOut, objcBlock0, objcBlock1Bool, objcBlock1Ptr}");
+  bytesPushLine(out, "use objc.{Id, Ref, Sel, Class, sel, selOptToPtr, cls, idAdoptNonNull, idRetainNonNull, idAdoptOpt, idRetainOpt, rawAlloc, withBoolErrorOut, withObjErrorOut, objcBlock0, objcBlock1Bool, objcBlock1Ptr, objcBlock2PtrStop, objcBlock1PtrI64Stop}");
   bytesPushLine(out, "use " + modPath(ctx, "types") + ".*");
   bytesPushLine(out, "use " + modPath(ctx, "classes") + ".*");
   bytesPushLine(out, "");

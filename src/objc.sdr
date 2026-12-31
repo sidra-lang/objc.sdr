@@ -29,6 +29,30 @@ pub data Sel(Ptr)
 /// Zero-cost Objective-C class pointer (`Class`, `@encode` = `"#"`).
 pub data Class(Ptr)
 
+/// Transparent wrapper for a non-null raw C pointer (`void *`, `@encode` = `"^v"`).
+pub data RawPtr(Ptr)
+
+/// Transparent wrapper for a nullable raw C pointer (`void * _Nullable`, `@encode` = `"^v"`).
+pub data RawOptPtr(Option Ptr)
+
+/// Generic typed C out-pointer (`T *`, `@encode` = `"^<encode(T)>"`), e.g. `OutPtr NSRange`.
+pub data OutPtr a (Option Ptr)
+
+/// Apple `NSRangePointer` (`struct _NSRange * _Nullable`, `@encode` = `"^{_NSRange=QQ}"`) for
+/// `<NSTextInputClient>` methods such as `firstRectForCharacterRange:actualRange:`.
+pub data NSRangePointer(Option Ptr)
+
+/// Apple `BOOL * _Nullable` (`@encode` = `"^B"`).
+pub data BoolPtr(Option Ptr)
+
+/// Apple `NSOperatingSystemVersion` C ABI struct for runtime `@available` checks via
+/// `[[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:]`.
+pub extern data NSOperatingSystemVersion {
+  majorVersion: Int,
+  minorVersion: Int,
+  patchVersion: Int,
+}
+
 /// C ABI `struct objc_super` for invoking `objc_msgSendSuper` directly without C shims.
 pub extern data ObjcSuper {
   receiver: Ptr,
@@ -125,8 +149,15 @@ extern noalloc "sdr_objc_block_new_1p" def c_block_new_1p(tramp: Ptr, handle: In
 extern noalloc "sdr_objc_block_new_2p" def c_block_new_2p(tramp: Ptr, handle: Int64): ForeignPtr
 extern noalloc "sdr_objc_block_new_3p" def c_block_new_3p(tramp: Ptr, handle: Int64): ForeignPtr
 extern noalloc "sdr_objc_block_new_bp" def c_block_new_bp(tramp: Ptr, handle: Int64): ForeignPtr
+extern noalloc "sdr_objc_block_new_2p_stop" def c_block_new_2p_stop(tramp: Ptr, handle: Int64): ForeignPtr
+extern noalloc "sdr_objc_block_new_1p_u64_stop" def c_block_new_1p_u64_stop(tramp: Ptr, handle: Int64): ForeignPtr
 extern noalloc "sdr_objc_block_new_1i64" def c_block_new_1i64(tramp: Ptr, handle: Int64): ForeignPtr
 extern noalloc "sdr_objc_block_new_1b" def c_block_new_1b(tramp: Ptr, handle: Int64): ForeignPtr
+extern "sdr_objc_try_finally" def c_objc_try_finally(bodyTramp: Ptr, bodyHandle: Int64, finallyTramp: Ptr, finallyHandle: Int64): Void
+extern "sdr_objc_try_finally_block0" def c_objc_try_finally_block0(blk: local Ptr, finallyTramp: Ptr, finallyHandle: Int64): Void
+extern "sdr_objc_try_catch" def c_objc_try_catch(bodyTramp: Ptr, bodyHandle: Int64, catchTramp: Ptr, catchHandle: Int64): Int32
+extern "sdr_objc_try_catch_msg0" def c_objc_try_catch_msg0(obj: local Ptr, sel: Sel, catchTramp: Ptr, catchHandle: Int64): Int32
+extern "objc_msgSend" def c_msgSendOsVerAtLeast(procInfo: Ptr, sel: Ptr, ver: NSOperatingSystemVersion): Bool
 extern "sdr_objc_block_invoke_0" def c_block_invoke_0(blk: local Ptr): Void
 extern "sdr_objc_block_invoke_1p" def c_block_invoke_1p(blk: local Ptr, a0: local Ptr): Void
 extern "sdr_objc_block_invoke_1p" def c_block_invoke_1p_opt(blk: local Ptr, a0: Option Ptr): Void
@@ -467,6 +498,15 @@ instance ObjcEncode (GCHandle a) { def objcEncode(_) = "q" }
 instance ObjcEncode (CFnPtr a) { def objcEncode(_) = "^?" }
 instance ObjcEncode Sel { def objcEncode(_) = ":" }
 instance ObjcEncode Class { def objcEncode(_) = "#" }
+instance ObjcEncode RawPtr { def objcEncode(_) = "^v" }
+instance ObjcEncode RawOptPtr { def objcEncode(_) = "^v" }
+instance ObjcEncode NSRangePointer { def objcEncode(_) = "^{_NSRange=QQ}" }
+instance ObjcEncode BoolPtr { def objcEncode(_) = "^B" }
+def proxyOutPtrInner(p: Proxy (OutPtr a)): Proxy a = Proxy
+instance (ObjcEncode a) => ObjcEncode (OutPtr a) {
+  def objcEncode(p) = "^" + objcEncode(proxyOutPtrInner(p))
+}
+instance ObjcEncode NSOperatingSystemVersion { def objcEncode(_) = "{NSOperatingSystemVersion=qqq}" }
 
 instance (ObjcEncode a) => ObjcFields (Field l a) {
   def objcEncodeFields(p) = objcEncode(proxyField(p))
@@ -504,6 +544,9 @@ instance ObjcReturn (GCHandle a) { def objcEncodeReturn(_) = "q" }
 instance ObjcReturn (CFnPtr a) { def objcEncodeReturn(_) = "^?" }
 instance ObjcReturn Sel { def objcEncodeReturn(_) = ":" }
 instance ObjcReturn Class { def objcEncodeReturn(_) = "#" }
+instance ObjcReturn RawPtr { def objcEncodeReturn(_) = "^v" }
+instance ObjcReturn RawOptPtr { def objcEncodeReturn(_) = "^v" }
+instance ObjcReturn NSOperatingSystemVersion { def objcEncodeReturn(_) = "{NSOperatingSystemVersion=qqq}" }
 instance (KnownLabel l, ObjcFields a) => ObjcReturn (CStruct l a) {
   def objcEncodeReturn(p) = "{" + labelName(proxyCStructLabel(p)) + "=" + objcEncodeFields(proxyCStruct(p)) + "}"
 }
@@ -519,6 +562,8 @@ instance ObjcPtrLike Ptr { def objcPtrLikeWitness(_) = () }
 instance ObjcPtrLike (Option Ptr) { def objcPtrLikeWitness(_) = () }
 instance ObjcPtrLike Sel { def objcPtrLikeWitness(_) = () }
 instance ObjcPtrLike Class { def objcPtrLikeWitness(_) = () }
+instance ObjcPtrLike RawPtr { def objcPtrLikeWitness(_) = () }
+instance ObjcPtrLike RawOptPtr { def objcPtrLikeWitness(_) = () }
 
 /// Objective-C method implementation signature encoding for functions taking `(self, _cmd, ...)`
 /// and `CFnPtr` values wrapping them (0 to 6 extra arguments).
@@ -745,6 +790,27 @@ pub def (ObjcMethodSig f) => objcAddMethodAutoChecked(cls: Ptr, selName: String,
   }
 }
 
+/// Add a class method (`+method`) implementation to the metaclass of `cls` with explicit ObjC type encoding `typeEnc`.
+pub def objcAddClassMethod(cls: Ptr, selName: String, imp: Ptr, typeEnc: String): Bool =
+  match objcObjectGetClass(cls) {
+    None -> false,
+    Some(Class(metaCls)) -> c_class_addMethod(metaCls, c_sel_registerName(selName), imp, typeEnc),
+  }
+
+/// Add a typed class method (`+method`) implementation to the metaclass of `cls`, deriving `@encode` automatically.
+pub def (ObjcMethodSig f) => objcAddClassMethodAuto(cls: Ptr, selName: String, imp: CFnPtr f): Bool =
+  match objcObjectGetClass(cls) {
+    None -> false,
+    Some(Class(metaCls)) -> c_class_addMethod(metaCls, c_sel_registerName(selName), sys.ffi.fnPtrRaw(imp), objcMethodEncoding(imp)),
+  }
+
+/// Add a typed class method (`+method`) implementation to the metaclass of `cls`, checking selector colon arity.
+pub def (ObjcMethodSig f) => objcAddClassMethodAutoChecked(cls: Ptr, selName: String, imp: CFnPtr f): Result Void String =
+  match objcObjectGetClass(cls) {
+    None -> Err("objcAddClassMethodAutoChecked: failed to resolve metaclass for selector '" + selName + "'"),
+    Some(Class(metaCls)) -> objcAddMethodAutoChecked(metaCls, selName, imp),
+  }
+
 /// Attach an Objective-C protocol by name to a class under construction.
 pub def objcAddProtocol(cls: Ptr, protoName: String): Bool =
   c_objc_add_protocol(cls, protoName) != 0
@@ -818,6 +884,11 @@ pub def classBuilderNew(superName: String, className: String): Option (ClassBuil
 pub def (ObjcMethodSig f) => classBuilderAddMethod(builder: ClassBuilder st, selName: String, imp: CFnPtr f): Result Void String =
   objcAddMethodAutoChecked(builder.cbCls, selName, imp)
 
+/// Add a typed class method (`+method`, e.g. `+[UIView layerClass]`) to `builder`'s metaclass,
+/// checking selector colon arity and deriving `@encode`.
+pub def (ObjcMethodSig f) => classBuilderAddClassMethod(builder: ClassBuilder st, selName: String, imp: CFnPtr f): Result Void String =
+  objcAddClassMethodAutoChecked(builder.cbCls, selName, imp)
+
 /// Attach an Objective-C protocol by name to `builder`.
 pub def classBuilderAddProtocol(builder: ClassBuilder st, protoName: String): Bool =
   objcAddProtocol(builder.cbCls, protoName)
@@ -833,7 +904,181 @@ def __sdrBlkTramp0(h: GCHandle (() -> Void)): Void = {
   f()
 }
 
+def __sdrBlkTramp1Ptr(h: GCHandle (Ptr -> Void), a0: Ptr): Void = {
+  let f = sys.gc.deref(h);
+  f(a0)
+}
+
 def ptrIsNull(p: Ptr): Bool = i32ToInt(c_objc_ptr_is_null(p)) != 0
+
+/// Return `true` if raw pointer `p` is `NULL` (`0`). Safe against Sidra null-pointer checks without dereferencing.
+pub def objcPtrIsNull(p: Ptr): Bool = ptrIsNull(p)
+
+/// Execute `body` inside an Objective-C `@try { ... } @finally { cleanup(); }` frame so `cleanup`
+/// always runs even if an Objective-C `NSException` unwinds through `body` (e.g. UIKit re-entrancy guards).
+pub def objcTryFinally(body: () -> Void, cleanup: () -> Void): Void =
+  c_objc_try_finally(
+    sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)),
+    sys.gc.raw(sys.gc.pin(body)),
+    sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)),
+    sys.gc.raw(sys.gc.pin(cleanup))
+  )
+
+/// Invoke an Objective-C `void (^)(void)` block inside `@try { blk(); } @finally { cleanup(); }`,
+/// unwinding cleanly even if the Objective-C block raises an `NSException`.
+pub def objcTryFinallyBlock0(blk: local Ptr, cleanup: () -> Void): Void =
+  c_objc_try_finally_block0(
+    blk,
+    sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)),
+    sys.gc.raw(sys.gc.pin(cleanup))
+  )
+
+/// Execute `body` inside an Objective-C `@try { ... } @catch (NSException *ex) { onException(ex); }`.
+/// Returns `true` if an Objective-C exception was caught, `false` if `body` completed normally.
+pub def objcTryCatch(body: () -> Void, onException: Ptr -> Void): Bool =
+  c_objc_try_catch(
+    sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)),
+    sys.gc.raw(sys.gc.pin(body)),
+    sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp1Ptr)),
+    sys.gc.raw(sys.gc.pin(onException))
+  ) != 0i32
+
+/// Invoke zero-argument Objective-C method `[obj sel]` directly inside `@try { ... } @catch (NSException *ex)`
+/// without crossing a `nounwind` Sidra frame, returning `true` if an `NSException` was caught.
+pub def objcTryCatchMsg0(obj: local Ptr, s: Sel, onException: Ptr -> Void): Bool =
+  c_objc_try_catch_msg0(
+    obj,
+    s,
+    sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp1Ptr)),
+    sys.gc.raw(sys.gc.pin(onException))
+  ) != 0i32
+
+/// Runtime `@available` OS version check via `[[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:]`.
+/// Returns `false` on non-Apple platforms where `NSProcessInfo` is unavailable.
+pub def objcOsVersionAtLeast(major: Int, minor: Int, patch: Int): Bool = {
+  let clsPtr = c_objc_getClass("NSProcessInfo");
+  if (ptrIsNull(clsPtr)) false
+  else {
+    let pi = c_msgSend0(clsPtr, c_sel_registerName("processInfo"));
+    if (ptrIsNull(pi)) false
+    else c_msgSendOsVerAtLeast(
+      pi,
+      c_sel_registerName("isOperatingSystemAtLeastVersion:"),
+      NSOperatingSystemVersion { majorVersion: major, minorVersion: minor, patchVersion: patch }
+    )
+  }
+}
+
+/// Compute the number of UTF-16 code units (matching `NSString.length`) in UTF-8 string `s`.
+pub verified def utf16Length(s: String): Int
+  ensures r -> r >= 0 && r <= strLen(s)
+= {
+  let n = strLen(s);
+  let i = cell 0;
+  let u16 = cell 0;
+  while (@i < n)
+    invariant @i >= 0 && @i <= n && @u16 >= 0 && @u16 <= @i
+    decreases n - @i
+  {
+    let b = strByteAt(s, @i);
+    if (b < 128) {
+      u16 <- @u16 + 1;
+      i <- @i + 1
+    } else if (b < 192) {
+      // Continuation byte (defensive for malformed UTF-8)
+      i <- @i + 1
+    } else if (b < 224) {
+      u16 <- @u16 + 1;
+      i <- if (@i + 2 <= n) @i + 2 else n
+    } else if (b < 240) {
+      u16 <- @u16 + 1;
+      i <- if (@i + 3 <= n) @i + 3 else n
+    } else {
+      // 4-byte UTF-8 scalar (>= U+10000) encodes as 2 UTF-16 surrogate code units
+      u16 <- if (@i + 4 <= n) @u16 + 2 else @u16 + 1;
+      i <- if (@i + 4 <= n) @i + 4 else n
+    }
+  };
+  @u16
+}
+
+/// Convert a UTF-8 byte offset `byteOff` in `s` (clamped to `[0, strLen(s)]`) to a UTF-16 code-unit offset
+/// matching `NSRange` / `UITextInput` / `NSTextInputClient` indexing.
+pub verified def utf8ToUtf16Offset(s: String, byteOff: Int): Int
+  ensures r -> r >= 0 && r <= strLen(s)
+= {
+  let n = strLen(s);
+  let limit = if (byteOff < 0) 0 else if (byteOff > n) n else byteOff;
+  let i = cell 0;
+  let u16 = cell 0;
+  while (@i < limit)
+    invariant @i >= 0 && @i <= limit && limit <= n && @u16 >= 0 && @u16 <= @i
+    decreases limit - @i
+  {
+    let b = strByteAt(s, @i);
+    if (b < 128) {
+      u16 <- @u16 + 1;
+      i <- @i + 1
+    } else if (b < 192) {
+      i <- @i + 1
+    } else if (b < 224) {
+      u16 <- @u16 + 1;
+      i <- if (@i + 2 <= limit) @i + 2 else limit
+    } else if (b < 240) {
+      u16 <- @u16 + 1;
+      i <- if (@i + 3 <= limit) @i + 3 else limit
+    } else {
+      u16 <- if (@i + 4 <= limit) @u16 + 2 else @u16 + 1;
+      i <- if (@i + 4 <= limit) @i + 4 else limit
+    }
+  };
+  @u16
+}
+
+/// Convert a UTF-16 code-unit offset `u16Off` in `s` to a valid UTF-8 byte offset in `[0, strLen(s)]`.
+/// Never splits a multi-byte UTF-8 character or surrogate pair.
+pub verified def utf16ToUtf8Offset(s: String, u16Off: Int): Int
+  ensures r -> r >= 0 && r <= strLen(s)
+= {
+  let n = strLen(s);
+  if (u16Off <= 0) 0
+  else {
+    let i = cell 0;
+    let u16 = cell 0;
+    let done = cell false;
+    while (@i < n && !@done)
+      invariant @i >= 0 && @i <= n && @u16 >= 0 && @u16 <= @i
+      decreases(n - @i) + (if (@done) 0 else 1)
+    {
+      if (@u16 >= u16Off) {
+        done <- true
+      } else {
+        let b = strByteAt(s, @i);
+        if (b < 128) {
+          u16 <- @u16 + 1;
+          i <- @i + 1
+        } else if (b < 192) {
+          i <- @i + 1
+        } else if (b < 224) {
+          u16 <- @u16 + 1;
+          i <- if (@i + 2 <= n) @i + 2 else n
+        } else if (b < 240) {
+          u16 <- @u16 + 1;
+          i <- if (@i + 3 <= n) @i + 3 else n
+        } else {
+          let units = if (@i + 4 <= n) 2 else 1;
+          if (u16Off - @u16 < units) {
+            done <- true
+          } else {
+            u16 <- @u16 + units;
+            i <- if (@i + 4 <= n) @i + 4 else n
+          }
+        }
+      }
+    };
+    @i
+  }
+}
 
 /// Register a Sidra cleanup callback to run inside an `@autoreleasepool` when Objective-C object `obj`
 /// deallocates. Multiple hooks on the same `obj` fire in LIFO order without overwriting each other.
@@ -950,11 +1195,6 @@ pub def probeIsDeallocated(p: DeallocProbe): Bool = @p.dpDeallocated
 pub def probeIsAlive(p: DeallocProbe): Bool =
   !@p.dpDeallocated && match withWeakId(p.dpWeak, (_p) -> true) { Some(_) -> true, None -> false }
 
-def __sdrBlkTramp1Ptr(h: GCHandle (Ptr -> Void), a0: Ptr): Void = {
-  let f = sys.gc.deref(h);
-  f(a0)
-}
-
 def __sdrBlkTramp2Ptr(h: GCHandle ((Ptr, Ptr) -> Void), a0: Ptr, a1: Ptr): Void = {
   let f = sys.gc.deref(h);
   f(a0, a1)
@@ -968,6 +1208,16 @@ def __sdrBlkTramp3Ptr(h: GCHandle ((Ptr, Ptr, Ptr) -> Void), a0: Ptr, a1: Ptr, a
 def __sdrBlkTrampBoolPtr(h: GCHandle ((Bool, Ptr) -> Void), a0: Int32, a1: Ptr): Void = {
   let f = sys.gc.deref(h);
   f(a0 != 0i32, a1)
+}
+
+def __sdrBlkTramp2PtrStop(h: GCHandle ((Ptr, Ptr) -> Bool), a0: Ptr, a1: Ptr): Int32 = {
+  let f = sys.gc.deref(h);
+  if (f(a0, a1)) 1i32 else 0i32
+}
+
+def __sdrBlkTramp1PtrI64Stop(h: GCHandle ((Ptr, Int64) -> Bool), a0: Ptr, a1: Int64): Int32 = {
+  let f = sys.gc.deref(h);
+  if (f(a0, a1)) 1i32 else 0i32
 }
 
 def __sdrBlkTramp1I64(h: GCHandle (Int64 -> Void), a0: Int64): Void = {
@@ -999,6 +1249,16 @@ pub def objcBlock3Ptr(cb: (Ptr, Ptr, Ptr) -> Void): ForeignPtr =
 /// Create a heap-allocated Objective-C Block (`void (^)(BOOL, id)` — e.g. LAContext / PHPhotoLibrary completion handlers).
 pub def objcBlockBoolPtr(cb: (Bool, Ptr) -> Void): ForeignPtr =
   c_block_new_bp(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTrampBoolPtr)), sys.gc.raw(sys.gc.pin(cb)))
+
+/// Create a heap-allocated Objective-C Block (`void (^)(id, id, BOOL *stop)` — e.g. `NSDictionary.enumerateKeysAndObjectsUsingBlock:`).
+/// Return `true` from `cb` to set `*stop = YES` and stop enumeration early.
+pub def objcBlock2PtrStop(cb: (Ptr, Ptr) -> Bool): ForeignPtr =
+  c_block_new_2p_stop(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp2PtrStop)), sys.gc.raw(sys.gc.pin(cb)))
+
+/// Create a heap-allocated Objective-C Block (`void (^)(id, NSUInteger, BOOL *stop)` — e.g. `NSArray.enumerateObjectsUsingBlock:`).
+/// Return `true` from `cb` to set `*stop = YES` and stop enumeration early.
+pub def objcBlock1PtrI64Stop(cb: (Ptr, Int64) -> Bool): ForeignPtr =
+  c_block_new_1p_u64_stop(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp1PtrI64Stop)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Create a heap-allocated Objective-C Block (`void (^)(int64_t)`) backed by a Sidra closure.
 pub def objcBlock1I64(cb: Int64 -> Void): ForeignPtr =

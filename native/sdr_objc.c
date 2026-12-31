@@ -547,6 +547,32 @@ static void sdr_blk_inv_bp(void *blk, bool a0, void *a1)
     objc_autoreleasePoolPop(pool);
 }
 
+static void sdr_blk_inv_2p_stop(void *blk, void *a0, void *a1, bool *stop)
+{
+    sdr_block_state_t *st = ((sdr_block_literal_t *)blk)->state;
+    if (st == NULL || st->trampoline == NULL) return;
+    void *pool = objc_autoreleasePoolPush();
+    typedef int32_t (*cb_t)(int64_t, void *, void *);
+    int32_t should_stop = ((cb_t)st->trampoline)(st->gc_handle, a0, a1);
+    if (should_stop != 0 && stop != NULL) {
+        *stop = true;
+    }
+    objc_autoreleasePoolPop(pool);
+}
+
+static void sdr_blk_inv_1p_u64_stop(void *blk, void *a0, uint64_t a1, bool *stop)
+{
+    sdr_block_state_t *st = ((sdr_block_literal_t *)blk)->state;
+    if (st == NULL || st->trampoline == NULL) return;
+    void *pool = objc_autoreleasePoolPush();
+    typedef int32_t (*cb_t)(int64_t, void *, int64_t);
+    int32_t should_stop = ((cb_t)st->trampoline)(st->gc_handle, a0, (int64_t)a1);
+    if (should_stop != 0 && stop != NULL) {
+        *stop = true;
+    }
+    objc_autoreleasePoolPop(pool);
+}
+
 void *sdr_objc_block_new_3p(void *trampoline, int64_t gc_handle)
 {
     return sdr_block_wrap_heap((void *)sdr_blk_inv_3p, trampoline, gc_handle);
@@ -555,6 +581,16 @@ void *sdr_objc_block_new_3p(void *trampoline, int64_t gc_handle)
 void *sdr_objc_block_new_bp(void *trampoline, int64_t gc_handle)
 {
     return sdr_block_wrap_heap((void *)sdr_blk_inv_bp, trampoline, gc_handle);
+}
+
+void *sdr_objc_block_new_2p_stop(void *trampoline, int64_t gc_handle)
+{
+    return sdr_block_wrap_heap((void *)sdr_blk_inv_2p_stop, trampoline, gc_handle);
+}
+
+void *sdr_objc_block_new_1p_u64_stop(void *trampoline, int64_t gc_handle)
+{
+    return sdr_block_wrap_heap((void *)sdr_blk_inv_1p_u64_stop, trampoline, gc_handle);
 }
 
 void sdr_objc_block_invoke_0(void *blk)
@@ -854,6 +890,37 @@ void *sdr_objc_block_new_1p(void *trampoline, int64_t gc_handle) { (void)trampol
 void *sdr_objc_block_new_2p(void *trampoline, int64_t gc_handle) { (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); return NULL; }
 void *sdr_objc_block_new_3p(void *trampoline, int64_t gc_handle) { (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); return NULL; }
 void *sdr_objc_block_new_bp(void *trampoline, int64_t gc_handle) { (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); return NULL; }
+void *sdr_objc_block_new_2p_stop(void *trampoline, int64_t gc_handle) { (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); return NULL; }
+void *sdr_objc_block_new_1p_u64_stop(void *trampoline, int64_t gc_handle) { (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); return NULL; }
+void sdr_objc_try_finally(void (*body_tramp)(int64_t), int64_t body_handle, void (*finally_tramp)(int64_t), int64_t finally_handle)
+{
+    if (body_tramp != NULL) body_tramp(body_handle);
+    if (finally_tramp != NULL) finally_tramp(finally_handle);
+    if (body_handle != 0) rc_unpin(body_handle);
+    if (finally_handle != 0) rc_unpin(finally_handle);
+}
+void sdr_objc_try_finally_block0(void *blk, void (*finally_tramp)(int64_t), int64_t finally_handle)
+{
+    (void)blk;
+    if (finally_tramp != NULL) finally_tramp(finally_handle);
+    if (finally_handle != 0) rc_unpin(finally_handle);
+}
+int32_t sdr_objc_try_catch(void (*body_tramp)(int64_t), int64_t body_handle, void (*catch_tramp)(int64_t, void *), int64_t catch_handle)
+{
+    (void)catch_tramp;
+    if (body_tramp != NULL) body_tramp(body_handle);
+    if (body_handle != 0) rc_unpin(body_handle);
+    if (catch_handle != 0) rc_unpin(catch_handle);
+    return 0;
+}
+int32_t sdr_objc_try_catch_msg0(void *obj, void *sel, void (*catch_tramp)(int64_t, void *), int64_t catch_handle)
+{
+    (void)obj;
+    (void)sel;
+    (void)catch_tramp;
+    if (catch_handle != 0) rc_unpin(catch_handle);
+    return 0;
+}
 void *sdr_objc_block_new_1i64(void *trampoline, int64_t gc_handle) { (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); return NULL; }
 void *sdr_objc_block_new_1b(void *trampoline, int64_t gc_handle) { (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); return NULL; }
 void sdr_objc_block_invoke_0(void *blk) { (void)blk; }
