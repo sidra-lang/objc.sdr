@@ -32,6 +32,7 @@ int32_t sdr_objc_ptr_is_null(const void *p)
 
 extern void *objc_retain(void *obj);
 extern void objc_release(void *obj);
+extern void *objc_autorelease(void *obj);
 extern id objc_initWeak(id *location, id val);
 extern id objc_loadWeakRetained(id *location);
 extern void objc_destroyWeak(id *location);
@@ -515,6 +516,87 @@ void *sdr_objc_block_new_1b(void *trampoline, int64_t gc_handle)
     return sdr_block_wrap_heap((void *)sdr_blk_inv_1b, trampoline, gc_handle);
 }
 
+void *sdr_objc_object_get_class(void *obj)
+{
+    if (obj == NULL) return NULL;
+    return (void *)object_getClass((id)obj);
+}
+
+int32_t sdr_objc_is_main_thread(void)
+{
+    return pthread_main_np() != 0 ? 1 : 0;
+}
+
+static void sdr_blk_inv_3p(void *blk, void *a0, void *a1, void *a2)
+{
+    sdr_block_state_t *st = ((sdr_block_literal_t *)blk)->state;
+    if (st == NULL || st->trampoline == NULL) return;
+    void *pool = objc_autoreleasePoolPush();
+    typedef void (*cb_t)(int64_t, void *, void *, void *);
+    ((cb_t)st->trampoline)(st->gc_handle, a0, a1, a2);
+    objc_autoreleasePoolPop(pool);
+}
+
+static void sdr_blk_inv_bp(void *blk, bool a0, void *a1)
+{
+    sdr_block_state_t *st = ((sdr_block_literal_t *)blk)->state;
+    if (st == NULL || st->trampoline == NULL) return;
+    void *pool = objc_autoreleasePoolPush();
+    typedef void (*cb_t)(int64_t, int32_t, void *);
+    ((cb_t)st->trampoline)(st->gc_handle, a0 ? 1 : 0, a1);
+    objc_autoreleasePoolPop(pool);
+}
+
+void *sdr_objc_block_new_3p(void *trampoline, int64_t gc_handle)
+{
+    return sdr_block_wrap_heap((void *)sdr_blk_inv_3p, trampoline, gc_handle);
+}
+
+void *sdr_objc_block_new_bp(void *trampoline, int64_t gc_handle)
+{
+    return sdr_block_wrap_heap((void *)sdr_blk_inv_bp, trampoline, gc_handle);
+}
+
+void sdr_objc_block_invoke_0(void *blk)
+{
+    if (blk == NULL) return;
+    typedef void (*inv_t)(void *);
+    inv_t inv = (inv_t)((sdr_block_literal_t *)blk)->invoke;
+    if (inv != NULL) inv(blk);
+}
+
+void sdr_objc_block_invoke_1p(void *blk, void *a0)
+{
+    if (blk == NULL) return;
+    typedef void (*inv_t)(void *, void *);
+    inv_t inv = (inv_t)((sdr_block_literal_t *)blk)->invoke;
+    if (inv != NULL) inv(blk, a0);
+}
+
+void sdr_objc_block_invoke_1b(void *blk, int32_t a0)
+{
+    if (blk == NULL) return;
+    typedef void (*inv_t)(void *, bool);
+    inv_t inv = (inv_t)((sdr_block_literal_t *)blk)->invoke;
+    if (inv != NULL) inv(blk, a0 != 0);
+}
+
+void sdr_objc_block_invoke_1i64(void *blk, int64_t a0)
+{
+    if (blk == NULL) return;
+    typedef void (*inv_t)(void *, int64_t);
+    inv_t inv = (inv_t)((sdr_block_literal_t *)blk)->invoke;
+    if (inv != NULL) inv(blk, a0);
+}
+
+void sdr_objc_block_invoke_2i64p(void *blk, int64_t a0, void *a1)
+{
+    if (blk == NULL) return;
+    typedef void (*inv_t)(void *, int64_t, void *);
+    inv_t inv = (inv_t)((sdr_block_literal_t *)blk)->invoke;
+    if (inv != NULL) inv(blk, a0, a1);
+}
+
 void *sdr_objc_block_new_custom(void *custom_invoke, int64_t gc_handle)
 {
     return sdr_block_wrap_heap(custom_invoke, NULL, gc_handle);
@@ -558,17 +640,21 @@ static void sdr_dispatch_queue_release(void *q)
     }
 }
 
+static qos_class_t sdr_qos_from_code(int32_t qos_class)
+{
+    switch (qos_class) {
+        case 0: return QOS_CLASS_BACKGROUND;
+        case 1: return QOS_CLASS_UTILITY;
+        case 2: return QOS_CLASS_DEFAULT;
+        case 3: return QOS_CLASS_USER_INITIATED;
+        case 4: return QOS_CLASS_USER_INTERACTIVE;
+        default: return QOS_CLASS_UTILITY;
+    }
+}
+
 void *sdr_objc_dispatch_queue_serial_new(const char *label, int32_t qos_class)
 {
-    qos_class_t qos = QOS_CLASS_UTILITY;
-    switch (qos_class) {
-        case 0: qos = QOS_CLASS_BACKGROUND; break;
-        case 1: qos = QOS_CLASS_UTILITY; break;
-        case 2: qos = QOS_CLASS_DEFAULT; break;
-        case 3: qos = QOS_CLASS_USER_INITIATED; break;
-        case 4: qos = QOS_CLASS_USER_INTERACTIVE; break;
-        default: qos = QOS_CLASS_UTILITY; break;
-    }
+    qos_class_t qos = sdr_qos_from_code(qos_class);
     dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_autorelease_frequency(
         DISPATCH_QUEUE_SERIAL, DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM
     );
@@ -576,6 +662,98 @@ void *sdr_objc_dispatch_queue_serial_new(const char *label, int32_t qos_class)
     dispatch_queue_t q = dispatch_queue_create(label != NULL ? label : "sidra.serial", attr);
     if (q == NULL) return gc_foreign_ptr_new(NULL, NULL, 0);
     return gc_foreign_ptr_new((void *)q, sdr_dispatch_queue_release, 256);
+}
+
+void sdr_objc_dispatch_main_sync(void *trampoline, int64_t gc_handle)
+{
+    if (pthread_main_np() != 0) {
+        void *pool = objc_autoreleasePoolPush();
+        if (trampoline != NULL) ((void (*)(int64_t))trampoline)(gc_handle);
+        objc_autoreleasePoolPop(pool);
+        if (gc_handle != 0) rc_unpin(gc_handle);
+        return;
+    }
+    sdr_gcd_task_t *t = (sdr_gcd_task_t *)malloc(sizeof(sdr_gcd_task_t));
+    if (t == NULL) {
+        if (gc_handle != 0) rc_unpin(gc_handle);
+        return;
+    }
+    t->trampoline = (void (*)(int64_t))trampoline;
+    t->gc_handle = gc_handle;
+    dispatch_sync_f(dispatch_get_main_queue(), t, sdr_gcd_invoke_and_free);
+}
+
+void sdr_objc_dispatch_global_async(int32_t qos_class, void *trampoline, int64_t gc_handle)
+{
+    sdr_gcd_task_t *t = (sdr_gcd_task_t *)malloc(sizeof(sdr_gcd_task_t));
+    if (t == NULL) {
+        if (gc_handle != 0) rc_unpin(gc_handle);
+        return;
+    }
+    t->trampoline = (void (*)(int64_t))trampoline;
+    t->gc_handle = gc_handle;
+    dispatch_async_f(dispatch_get_global_queue(sdr_qos_from_code(qos_class), 0), t, sdr_gcd_invoke_and_free);
+}
+
+void sdr_objc_dispatch_after_ms_on(void *queue, int64_t delay_ms, void *trampoline, int64_t gc_handle)
+{
+    sdr_gcd_task_t *t = (sdr_gcd_task_t *)malloc(sizeof(sdr_gcd_task_t));
+    if (t == NULL) {
+        if (gc_handle != 0) rc_unpin(gc_handle);
+        return;
+    }
+    t->trampoline = (void (*)(int64_t))trampoline;
+    t->gc_handle = gc_handle;
+    int64_t ns = (delay_ms > 0 ? delay_ms : 0) * 1000000LL;
+    dispatch_queue_t q = (queue != NULL) ? (dispatch_queue_t)queue : dispatch_get_main_queue();
+    dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, ns), q, t, sdr_gcd_invoke_and_free);
+}
+
+void sdr_objc_dispatch_global_after_ms(int32_t qos_class, int64_t delay_ms, void *trampoline, int64_t gc_handle)
+{
+    sdr_gcd_task_t *t = (sdr_gcd_task_t *)malloc(sizeof(sdr_gcd_task_t));
+    if (t == NULL) {
+        if (gc_handle != 0) rc_unpin(gc_handle);
+        return;
+    }
+    t->trampoline = (void (*)(int64_t))trampoline;
+    t->gc_handle = gc_handle;
+    int64_t ns = (delay_ms > 0 ? delay_ms : 0) * 1000000LL;
+    dispatch_after_f(
+        dispatch_time(DISPATCH_TIME_NOW, ns),
+        dispatch_get_global_queue(sdr_qos_from_code(qos_class), 0),
+        t,
+        sdr_gcd_invoke_and_free
+    );
+}
+
+static void sdr_dispatch_sem_release(void *s)
+{
+    if (s != NULL) {
+        dispatch_release((dispatch_semaphore_t)s);
+    }
+}
+
+void *sdr_objc_dispatch_semaphore_new(int64_t init_value)
+{
+    dispatch_semaphore_t sem = dispatch_semaphore_create((long)init_value);
+    if (sem == NULL) return gc_foreign_ptr_new(NULL, NULL, 0);
+    return gc_foreign_ptr_new((void *)sem, sdr_dispatch_sem_release, 64);
+}
+
+int32_t sdr_objc_dispatch_semaphore_signal(void *sem)
+{
+    if (sem == NULL) return 0;
+    return dispatch_semaphore_signal((dispatch_semaphore_t)sem) != 0 ? 1 : 0;
+}
+
+int32_t sdr_objc_dispatch_semaphore_wait_ms(void *sem, int64_t timeout_ms)
+{
+    if (sem == NULL) return 0;
+    dispatch_time_t dl = (timeout_ms < 0)
+        ? DISPATCH_TIME_FOREVER
+        : dispatch_time(DISPATCH_TIME_NOW, timeout_ms * 1000000LL);
+    return dispatch_semaphore_wait((dispatch_semaphore_t)sem, dl) == 0 ? 1 : 0;
 }
 
 void sdr_objc_dispatch_main_async(void *trampoline, int64_t gc_handle)
@@ -640,6 +818,19 @@ void sdr_objc_dispatch_sync_on(void *queue, void *trampoline, int64_t gc_handle)
 
 #else
 
+/* Non-Apple linker stubs so cross-platform packages importing `objc` + `objc-bindgen`
+ * bindings compile and link cleanly on Windows and Linux without unresolved ObjC symbols. */
+void *objc_getClass(const char *name) { (void)name; return NULL; }
+void *sel_registerName(const char *name) { (void)name; return NULL; }
+void *objc_allocateClassPair(void *sup, const char *name, size_t extra) { (void)sup; (void)name; (void)extra; return NULL; }
+bool class_addMethod(void *cls, void *sel, void *imp, const char *types) { (void)cls; (void)sel; (void)imp; (void)types; return false; }
+void objc_registerClassPair(void *cls) { (void)cls; }
+void *objc_retain(void *obj) { return obj; }
+void objc_release(void *obj) { (void)obj; }
+void *objc_autorelease(void *obj) { return obj; }
+void *objc_msgSend(void *self, void *cmd, ...) { (void)self; (void)cmd; return NULL; }
+void *objc_msgSendSuper(void *sup, void *cmd, ...) { (void)sup; (void)cmd; return NULL; }
+
 void *sdr_objc_autorelease_push(void) { return NULL; }
 void sdr_objc_autorelease_pop(void *pool) { (void)pool; }
 void *sdr_objc_retain_foreign(void *obj, int64_t external_bytes) { (void)obj; (void)external_bytes; return NULL; }
@@ -656,17 +847,33 @@ int32_t sdr_objc_add_protocol(void *cls, const char *proto_name) { (void)cls; (v
 void sdr_objc_set_associated_handle(void *obj, const void *key, int64_t handle) { (void)obj; (void)key; if (handle != 0) rc_unpin(handle); }
 int64_t sdr_objc_get_associated_handle(void *obj, const void *key) { (void)obj; (void)key; return 0; }
 void sdr_objc_add_dealloc_hook(void *obj, void *trampoline, int64_t gc_handle) { (void)obj; (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); }
+void *sdr_objc_object_get_class(void *obj) { (void)obj; return NULL; }
+int32_t sdr_objc_is_main_thread(void) { return 0; }
 void *sdr_objc_block_new_0(void *trampoline, int64_t gc_handle) { (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); return NULL; }
 void *sdr_objc_block_new_1p(void *trampoline, int64_t gc_handle) { (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); return NULL; }
 void *sdr_objc_block_new_2p(void *trampoline, int64_t gc_handle) { (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); return NULL; }
+void *sdr_objc_block_new_3p(void *trampoline, int64_t gc_handle) { (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); return NULL; }
+void *sdr_objc_block_new_bp(void *trampoline, int64_t gc_handle) { (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); return NULL; }
 void *sdr_objc_block_new_1i64(void *trampoline, int64_t gc_handle) { (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); return NULL; }
 void *sdr_objc_block_new_1b(void *trampoline, int64_t gc_handle) { (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); return NULL; }
+void sdr_objc_block_invoke_0(void *blk) { (void)blk; }
+void sdr_objc_block_invoke_1p(void *blk, void *a0) { (void)blk; (void)a0; }
+void sdr_objc_block_invoke_1b(void *blk, int32_t a0) { (void)blk; (void)a0; }
+void sdr_objc_block_invoke_1i64(void *blk, int64_t a0) { (void)blk; (void)a0; }
+void sdr_objc_block_invoke_2i64p(void *blk, int64_t a0, void *a1) { (void)blk; (void)a0; (void)a1; }
 void *sdr_objc_block_new_custom(void *custom_invoke, int64_t gc_handle) { (void)custom_invoke; if (gc_handle != 0) rc_unpin(gc_handle); return NULL; }
 int64_t sdr_objc_block_get_handle(void *blk) { (void)blk; return 0; }
 void *sdr_objc_dispatch_queue_serial_new(const char *label, int32_t qos_class) { (void)label; (void)qos_class; return NULL; }
 void sdr_objc_dispatch_main_async(void *trampoline, int64_t gc_handle) { (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); }
+void sdr_objc_dispatch_main_sync(void *trampoline, int64_t gc_handle) { (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); }
 void sdr_objc_dispatch_main_after_ms(int64_t delay_ms, void *trampoline, int64_t gc_handle) { (void)delay_ms; (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); }
 void sdr_objc_dispatch_async_on(void *queue, void *trampoline, int64_t gc_handle) { (void)queue; (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); }
 void sdr_objc_dispatch_sync_on(void *queue, void *trampoline, int64_t gc_handle) { (void)queue; (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); }
+void sdr_objc_dispatch_global_async(int32_t qos_class, void *trampoline, int64_t gc_handle) { (void)qos_class; (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); }
+void sdr_objc_dispatch_after_ms_on(void *queue, int64_t delay_ms, void *trampoline, int64_t gc_handle) { (void)queue; (void)delay_ms; (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); }
+void sdr_objc_dispatch_global_after_ms(int32_t qos_class, int64_t delay_ms, void *trampoline, int64_t gc_handle) { (void)qos_class; (void)delay_ms; (void)trampoline; if (gc_handle != 0) rc_unpin(gc_handle); }
+void *sdr_objc_dispatch_semaphore_new(int64_t init_value) { (void)init_value; return NULL; }
+int32_t sdr_objc_dispatch_semaphore_signal(void *sem) { (void)sem; return 0; }
+int32_t sdr_objc_dispatch_semaphore_wait_ms(void *sem, int64_t timeout_ms) { (void)sem; (void)timeout_ms; return 0; }
 
 #endif

@@ -11,8 +11,8 @@ use std.vec.{Vec, vecNew, vecLen, vecPush, vecGet}
 use sys.ffi
 use sys.gc
 use std.generic.{
-    Prod, Field, CStruct, Proxy,
-    labelName, proxyOf, proxyField, proxyCStruct, proxyCStructLabel, proxyProdL, proxyProdR
+  Prod, Field, CStruct, Proxy,
+  labelName, proxyOf, proxyField, proxyCStruct, proxyCStructLabel, proxyProdL, proxyProdR
 }
 
 /// Phantom-typed, GC-managed Objective-C object handle.
@@ -24,15 +24,15 @@ pub data Id a (ForeignPtr)
 pub data Ref a (Ptr)
 
 /// Zero-cost Objective-C selector handle (`SEL`, `@encode` = `":"`).
-pub data Sel (Ptr)
+pub data Sel(Ptr)
 
 /// Zero-cost Objective-C class pointer (`Class`, `@encode` = `"#"`).
-pub data Class (Ptr)
+pub data Class(Ptr)
 
 /// C ABI `struct objc_super` for invoking `objc_msgSendSuper` directly without C shims.
 pub extern data ObjcSuper {
-    receiver: Ptr,
-    superClass: Class,
+  receiver: Ptr,
+  superClass: Class,
 }
 
 /// Phantom-typed, GC-managed weak Objective-C reference (`objc_initWeak` / `objc_loadWeakRetained`).
@@ -42,15 +42,19 @@ pub data WeakId a (ForeignPtr)
 
 /// GC-managed Grand Central Dispatch queue (`dispatch_queue_t`) created with
 /// `DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM`; automatically calls `dispatch_release` when collected.
-pub data DispatchQueue (ForeignPtr)
+pub data DispatchQueue(ForeignPtr)
+
+/// GC-managed Grand Central Dispatch semaphore (`dispatch_semaphore_t`);
+/// automatically calls `dispatch_release` when collected.
+pub data DispatchSemaphore(ForeignPtr)
 
 /// Quality-of-service class for `dispatchQueueSerial`.
 pub data DispatchQoS {
-    QosBackground,
-    QosUtility,
-    QosDefault,
-    QosUserInitiated,
-    QosUserInteractive,
+  QosBackground,
+  QosUtility,
+  QosDefault,
+  QosUserInitiated,
+  QosUserInteractive,
 }
 
 /// Phantom marker for `NSObject`.
@@ -69,14 +73,14 @@ pub data NSData { NSDataTag }
 /// deterministically torn down when their logical owner deallocates — even if an intermediate or
 /// system-owned ObjC object (such as a buggy OS container view) never deallocates.
 pub data ObjcScope {
-    osDisposed: Cell Bool,
-    osCleanups: Cell (Vec (() -> Void)),
+  osDisposed: Cell Bool,
+  osCleanups: Cell (Vec (() -> Void)),
 }
 
 /// Lightweight test/diagnostic probe observing whether an Objective-C instance has deallocated.
 pub data DeallocProbe {
-    dpDeallocated: Cell Bool,
-    dpWeak: WeakId NSObject,
+  dpDeallocated: Cell Bool,
+  dpWeak: WeakId NSObject,
 }
 
 extern "objc_getClass" def c_objc_getClass(name: String): Ptr
@@ -87,6 +91,9 @@ extern "class_addMethod" def c_class_addMethod(cls: Ptr, sel: Ptr, imp: Ptr, typ
 extern "objc_registerClassPair" def c_objc_registerClassPair(cls: Ptr): Void
 extern "objc_retain" def c_objc_retain(obj: Ptr): Ptr
 extern "objc_release" def c_objc_release(obj: Ptr): Void
+extern "objc_autorelease" def c_objc_autorelease(obj: Ptr): Ptr
+extern "sdr_objc_object_get_class" def c_objc_object_get_class(obj: Ptr): Option Ptr
+extern "sdr_objc_is_main_thread" def c_objc_is_main_thread(): Int32
 
 extern "sdr_objc_autorelease_push" def c_autorelease_push(): Ptr
 extern "sdr_objc_autorelease_pop" def c_autorelease_pop(pool: Ptr): Void
@@ -116,16 +123,31 @@ extern "rc_unpin" def c_rc_unpin(handle: Int64): Void
 extern noalloc "sdr_objc_block_new_0" def c_block_new_0(tramp: Ptr, handle: Int64): ForeignPtr
 extern noalloc "sdr_objc_block_new_1p" def c_block_new_1p(tramp: Ptr, handle: Int64): ForeignPtr
 extern noalloc "sdr_objc_block_new_2p" def c_block_new_2p(tramp: Ptr, handle: Int64): ForeignPtr
+extern noalloc "sdr_objc_block_new_3p" def c_block_new_3p(tramp: Ptr, handle: Int64): ForeignPtr
+extern noalloc "sdr_objc_block_new_bp" def c_block_new_bp(tramp: Ptr, handle: Int64): ForeignPtr
 extern noalloc "sdr_objc_block_new_1i64" def c_block_new_1i64(tramp: Ptr, handle: Int64): ForeignPtr
 extern noalloc "sdr_objc_block_new_1b" def c_block_new_1b(tramp: Ptr, handle: Int64): ForeignPtr
+extern "sdr_objc_block_invoke_0" def c_block_invoke_0(blk: local Ptr): Void
+extern "sdr_objc_block_invoke_1p" def c_block_invoke_1p(blk: local Ptr, a0: local Ptr): Void
+extern "sdr_objc_block_invoke_1p" def c_block_invoke_1p_opt(blk: local Ptr, a0: Option Ptr): Void
+extern "sdr_objc_block_invoke_1b" def c_block_invoke_1b(blk: local Ptr, a0: Int32): Void
+extern "sdr_objc_block_invoke_1i64" def c_block_invoke_1i64(blk: local Ptr, a0: Int64): Void
+extern "sdr_objc_block_invoke_2i64p" def c_block_invoke_2i64p(blk: local Ptr, a0: Int64, a1: local Ptr): Void
 extern noalloc "sdr_objc_block_new_custom" def c_block_new_custom(customInvoke: Ptr, handle: Int64): ForeignPtr
 extern noalloc "sdr_objc_block_get_handle" def c_block_get_handle(blk: Ptr): Int64
 
 extern noalloc "sdr_objc_dispatch_queue_serial_new" def c_dispatch_queue_serial_new(label: String, qosClass: Int32): ForeignPtr
 extern "sdr_objc_dispatch_main_async" def c_dispatch_main_async(tramp: Ptr, handle: Int64): Void
+extern "sdr_objc_dispatch_main_sync" def c_dispatch_main_sync(tramp: Ptr, handle: Int64): Void
 extern "sdr_objc_dispatch_main_after_ms" def c_dispatch_main_after_ms(delayMs: Int64, tramp: Ptr, handle: Int64): Void
 extern "sdr_objc_dispatch_async_on" def c_dispatch_async_on(queue: local Ptr, tramp: Ptr, handle: Int64): Void
 extern "sdr_objc_dispatch_sync_on" def c_dispatch_sync_on(queue: local Ptr, tramp: Ptr, handle: Int64): Void
+extern "sdr_objc_dispatch_global_async" def c_dispatch_global_async(qosClass: Int32, tramp: Ptr, handle: Int64): Void
+extern "sdr_objc_dispatch_after_ms_on" def c_dispatch_after_ms_on(queue: local Ptr, delayMs: Int64, tramp: Ptr, handle: Int64): Void
+extern "sdr_objc_dispatch_global_after_ms" def c_dispatch_global_after_ms(qosClass: Int32, delayMs: Int64, tramp: Ptr, handle: Int64): Void
+extern noalloc "sdr_objc_dispatch_semaphore_new" def c_dispatch_semaphore_new(initVal: Int64): ForeignPtr
+extern "sdr_objc_dispatch_semaphore_signal" def c_dispatch_semaphore_signal(sem: local Ptr): Int32
+extern "sdr_objc_dispatch_semaphore_wait_ms" def c_dispatch_semaphore_wait_ms(sem: local Ptr, timeoutMs: Int64): Int32
 
 extern "objc_msgSend" def c_msgSend0(obj: Ptr, sel: Ptr): Ptr
 extern "objc_msgSend" def c_msgSend1Ptr(obj: Ptr, sel: Ptr, a0: Ptr): Ptr
@@ -161,8 +183,8 @@ pub def sel(name: String): Sel = Sel(c_sel_registerName(name))
 
 /// Convert a nullable Objective-C selector (`Option Sel`) into C ABI `Option Ptr` (`None` = `NULL`).
 pub verified def selOptToPtr(s: Option Sel): Option Ptr = match s {
-    None -> None,
-    Some(Sel(p)) -> Some(p),
+  None -> None,
+  Some(Sel(p)) -> Some(p),
 }
 
 /// Look up a strongly-typed Objective-C class (`Class`, `@encode` = `"#"`).
@@ -170,13 +192,13 @@ pub def cls(name: String): Class = Class(c_objc_getClass(name))
 
 /// Look up a strongly-typed Objective-C class, returning `None` if the class is not loaded.
 pub def clsOpt(name: String): Option Class = match c_objc_getClassOpt(name) {
-    None -> None,
-    Some(p) -> Some(Class(p)),
+  None -> None,
+  Some(p) -> Some(Class(p)),
 }
 
 /// Zero-cost phantom type cast for generated subtype-checked upcasts (`asUIView`, `asNSView`, etc.).
 pub def unsafeCastId(obj: Id a): Id b = match obj {
-    Id(fp) -> Id(fp),
+  Id(fp) -> Id(fp),
 }
 
 /// Borrow an existing non-null raw Objective-C `Ptr` as a `local (Ref a)`
@@ -186,29 +208,38 @@ pub def unsafeCastId(obj: Id a): Id b = match obj {
 /// wrappers where incrementing refcounts would alter deterministic teardown.
 /// Caller must ensure `raw` is non-null and remains alive throughout `f`.
 pub def withRefFromRaw(raw: Ptr, f: (local (Ref a)) ->[local] r): r =
-    sys.ffi.withForeign(sys.ffi.foreignBorrowed(raw), (sp: local Ptr) -> f(Ref(sp)))
+  sys.ffi.withForeign(sys.ffi.foreignBorrowed(raw), (sp: local Ptr) -> f(Ref(sp)))
 
 /// Allocate a raw `+1` uninitialized Objective-C instance (for fused `alloc` + `init*` constructors).
 pub def rawAlloc(className: String): Option Ptr = match clsOpt(className) {
-    None -> None,
-    Some(c) -> c_objc_alloc_cls(c, sel("alloc")),
+  None -> None,
+  Some(c) -> c_objc_alloc_cls(c, sel("alloc")),
 }
 
 /// Build a C ABI `struct objc_super { receiver, superClass }` on the native stack for calling
 /// `extern "objc_msgSendSuper"` directly from pure Sidra (zero C shims).
 pub def withObjcSuper(receiver: Ptr, superClass: Class, f: (local Ptr) ->[local] r): r =
-    sys.ffi.withStack(16, (supBuf: local Ptr) -> {
-        sys.ffi.writeI64Le(supBuf, 0, sys.ffi.toInt(receiver));
-        let Class(supPtr) = superClass;
-        sys.ffi.writeI64Le(supBuf, 8, sys.ffi.toInt(supPtr));
-        f(supBuf)
-    })
+  sys.ffi.withStack(16, (supBuf: local Ptr) -> {
+    sys.ffi.writeI64Le(supBuf, 0, sys.ffi.toInt(receiver));
+    let Class(supPtr) = superClass;
+    sys.ffi.writeI64Le(supBuf, 8, sys.ffi.toInt(supPtr));
+    f(supBuf)
+  })
 
 /// Manually retain a raw Objective-C `id`.
 pub def objcRetainRaw(obj: Ptr): Ptr = c_objc_retain(obj)
 
 /// Manually release a raw Objective-C `id`.
 pub def objcReleaseRaw(obj: Ptr): Void = c_objc_release(obj)
+
+/// Autorelease a raw Objective-C `id` into the enclosing `@autoreleasepool` (useful for `+0` IMP returns).
+pub def objcAutoreleaseRaw(obj: Ptr): Ptr = c_objc_autorelease(obj)
+
+/// Return the Objective-C runtime class (or metaclass when given a `Class`) of `obj`.
+pub def objcObjectGetClass(obj: Ptr): Option Class = match c_objc_object_get_class(obj) {
+  None -> None,
+  Some(p) -> Some(Class(p)),
+}
 
 /// Retain a borrowed raw Objective-C object (`+0` return) and wrap it in a GC-managed `Id a`.
 pub def idRetain(raw: Ptr): Id a = Id(c_objc_retain_foreign(raw, 64))
@@ -240,95 +271,95 @@ pub def weakIdFromOpt(raw: Option Ptr): WeakId a = WeakId(c_objc_weak_new_opt(ra
 /// Atomically upgrade a `WeakId a` to a strong `Option (Id a)` via `objc_loadWeakRetained`.
 /// Returns `None` if the target object has already been deallocated.
 pub def weakIdLoad(w: WeakId a): Option (Id a) = match w {
-    WeakId(fp) -> match sys.ffi.withForeign(fp, (p) -> c_objc_weak_load(p)) {
-        None -> None,
-        Some(raw) -> Some(idAdopt(raw)),
-    },
+  WeakId(fp) -> match sys.ffi.withForeign(fp, (p) -> c_objc_weak_load(p)) {
+    None -> None,
+    Some(raw) -> Some(idAdopt(raw)),
+  },
 }
 
 /// Atomically retain a `WeakId a` for the duration of `f` and deterministically release it on return.
 /// Avoids extending the target's ObjC lifetime until the next GC cycle.
 pub def withWeakId(w: WeakId a, f: Ptr -> r): Option r = match w {
-    WeakId(fp) -> match sys.ffi.withForeign(fp, (p) -> c_objc_weak_load(p)) {
-        None -> None,
-        Some(raw) -> {
-            let res = f(raw);
-            objcReleaseRaw(raw);
-            Some(res)
-        },
+  WeakId(fp) -> match sys.ffi.withForeign(fp, (p) -> c_objc_weak_load(p)) {
+    None -> None,
+    Some(raw) -> {
+      let res = f(raw);
+      objcReleaseRaw(raw);
+      Some(res)
     },
+  },
 }
 
 /// Retain a nullable raw Objective-C pointer (`Option Ptr`) into `Option (Id a)`.
 pub verified def idRetainOpt(raw: Option Ptr): Option (Id a) = match raw {
-    None -> None,
-    Some(p) -> Some(idRetain(p)),
+  None -> None,
+  Some(p) -> Some(idRetain(p)),
 }
 
 /// Adopt a nullable owned Objective-C pointer (`Option Ptr`) into `Option (Id a)`.
 pub verified def idAdoptOpt(raw: Option Ptr): Option (Id a) = match raw {
-    None -> None,
-    Some(p) -> Some(idAdopt(p)),
+  None -> None,
+  Some(p) -> Some(idAdopt(p)),
 }
 
 /// Adopt a `+1` `_Nonnull` Objective-C return value into a GC-managed `Id a`.
 pub def idAdoptNonNull(raw: Option Ptr, ctx: String): Id a = match raw {
-    Some(p) -> idAdopt(p),
-    None -> panic("ObjC _Nonnull (+1) method returned nil: " + ctx),
+  Some(p) -> idAdopt(p),
+  None -> panic("ObjC _Nonnull (+1) method returned nil: " + ctx),
 }
 
 /// Retain a `+0` `_Nonnull` Objective-C return value into a GC-managed `Id a`.
 pub def idRetainNonNull(raw: Option Ptr, ctx: String): Id a = match raw {
-    Some(p) -> idRetain(p),
-    None -> panic("ObjC _Nonnull (+0) method returned nil: " + ctx),
+  Some(p) -> idRetain(p),
+  None -> panic("ObjC _Nonnull (+0) method returned nil: " + ctx),
 }
 
 /// Lift an ObjC `BOOL ... error:(NSError **)err` call into native Sidra `Result Void (Id errTy)`.
 pub def withBoolErrorOut(call: (local Ptr) ->[local] Bool): Result Void (Id errTy) =
-    sys.ffi.withStack(8, (errSlot: local Ptr) -> {
-        sys.ffi.writeI64Le(errSlot, 0, 0);
-        if (call(errSlot)) Ok(())
-        else {
-            let errAddr = sys.ffi.readI64Le(errSlot, 0);
-            match sys.ffi.ptrFromInt(errAddr) {
-                Some(ep) -> Err(idRetain(ep)),
-                None -> panic("ObjC error-returning method returned NO without populating NSError**"),
-            }
-        }
-    })
+  sys.ffi.withStack(8, (errSlot: local Ptr) -> {
+    sys.ffi.writeI64Le(errSlot, 0, 0);
+    if (call(errSlot)) Ok(())
+    else {
+      let errAddr = sys.ffi.readI64Le(errSlot, 0);
+      match sys.ffi.ptrFromInt(errAddr) {
+        Some(ep) -> Err(idRetain(ep)),
+        None -> panic("ObjC error-returning method returned NO without populating NSError**"),
+      }
+    }
+  })
 
 /// Lift an ObjC `T * _Nullable ... error:(NSError **)err` call into native Sidra `Result (Id okTy) (Id errTy)`.
-pub def withObjErrorOut(retained: Bool, call: (local Ptr) ->[local] Option Ptr): Result (Id okTy) (Id errTy) =
-    sys.ffi.withStack(8, (errSlot: local Ptr) -> {
-        sys.ffi.writeI64Le(errSlot, 0, 0);
-        match call(errSlot) {
-            Some(p) -> Ok(if (retained) idAdopt(p) else idRetain(p)),
-            None -> {
-                let errAddr = sys.ffi.readI64Le(errSlot, 0);
-                match sys.ffi.ptrFromInt(errAddr) {
-                    Some(ep) -> Err(idRetain(ep)),
-                    None -> panic("ObjC error-returning method returned nil without populating NSError**"),
-                }
-            },
+pub def withObjErrorOut(retained: Bool, call: (local Ptr) ->[local] Option Ptr): Result (Id okTy)(Id errTy) =
+  sys.ffi.withStack(8, (errSlot: local Ptr) -> {
+    sys.ffi.writeI64Le(errSlot, 0, 0);
+    match call(errSlot) {
+      Some(p) -> Ok(if (retained) idAdopt(p) else idRetain(p)),
+      None -> {
+        let errAddr = sys.ffi.readI64Le(errSlot, 0);
+        match sys.ffi.ptrFromInt(errAddr) {
+          Some(ep) -> Err(idRetain(ep)),
+          None -> panic("ObjC error-returning method returned nil without populating NSError**"),
         }
-    })
+      },
+    }
+  })
 
 /// Extract the underlying `ForeignPtr` from an `Id a`.
 pub verified def idForeignPtr(obj: Id a): ForeignPtr = match obj {
-    Id(fp) -> fp,
+  Id(fp) -> fp,
 }
 
 /// Borrow the raw Objective-C pointer of an `Id a` as a `local Ptr` with compiler-enforced keep-alive.
 pub def withId(obj: Id a, f: (local Ptr) ->[local] r): r = match obj {
-    Id(fp) -> sys.ffi.withForeign(fp, f),
+  Id(fp) -> sys.ffi.withForeign(fp, f),
 }
 
 /// Execute `f` inside an Objective-C `@autoreleasepool` scope.
 pub def withAutoreleasePool(f: () ->[local] r): r = {
-    let pool = c_autorelease_push();
-    let res = f();
-    c_autorelease_pop(pool);
-    res
+  let pool = c_autorelease_push();
+  let res = f();
+  c_autorelease_pop(pool);
+  res
 }
 
 /// Create a GC-managed `NSString` from a Sidra UTF-8 `String` (`+1` owned directly via
@@ -337,49 +368,49 @@ pub def nsString(s: String): Id NSString = idAdoptBytes(c_nsstring_from_utf8_len
 
 /// Copy a GC-managed `NSString` into a Sidra UTF-8 `String`.
 pub def fromNSString(s: Id NSString): String =
-    withId(s, (p) -> match c_nsstring_to_utf8(p) {
-        None -> "",
-        Some(cstr) -> sys.ffi.toString(cstr),
-    })
+  withId(s, (p) -> match c_nsstring_to_utf8(p) {
+    None -> "",
+    Some(cstr) -> sys.ffi.toString(cstr),
+  })
 
 /// Decode a borrowed UTF-8 `NSData` (`Id NSData` or `local Ptr`) into a Sidra `String`,
 /// deterministically releasing the intermediate `+1 NSString` inside an `@autoreleasepool`.
 pub def fromNSDataUtf8(nsdata: local Ptr): Option String = withAutoreleasePool(() ->
-    match c_nsstring_from_utf8_data(nsdata) {
-        None -> None,
-        Some(raw) -> {
-            let s = match c_nsstring_to_utf8_raw(raw) {
-                None -> "",
-                Some(cstr) -> sys.ffi.toString(cstr),
-            };
-            objcReleaseRaw(raw);
-            Some(s)
-        },
-    }
+  match c_nsstring_from_utf8_data(nsdata) {
+    None -> None,
+    Some(raw) -> {
+      let s = match c_nsstring_to_utf8_raw(raw) {
+        None -> "",
+        Some(cstr) -> sys.ffi.toString(cstr),
+      };
+      objcReleaseRaw(raw);
+      Some(s)
+    },
+  }
 )
 
 /// Copy a nullable raw `NSString *` pointer (`Option Ptr`) into a Sidra UTF-8 `String`.
 pub verified def fromNSStringPtr(raw: Option Ptr): String = match raw {
-    None -> "",
-    Some(p) -> fromNSString(idRetain(p)),
+  None -> "",
+  Some(p) -> fromNSString(idRetain(p)),
 }
 
 /// Allocate a new Objective-C subclass of `superName` named `className`.
 /// Returns `None` if `superName` does not exist or `className` is already registered.
 pub def objcAllocateClass(superName: String, className: String): Option Ptr =
-    match c_objc_getClassOpt(superName) {
-        None -> None,
-        Some(sup) -> c_objc_allocateClassPair(sup, className, 0),
-    }
+  match c_objc_getClassOpt(superName) {
+    None -> None,
+    Some(sup) -> c_objc_allocateClassPair(sup, className, 0),
+  }
 
 /// Add a method implementation (`imp` from `sys.ffi.fnPtrRaw`) with ObjC type encoding `typeEnc` (e.g. `"v@:@"`).
 pub def objcAddMethod(cls: Ptr, selName: String, imp: Ptr, typeEnc: String): Bool =
-    c_class_addMethod(cls, c_sel_registerName(selName), imp, typeEnc)
+  c_class_addMethod(cls, c_sel_registerName(selName), imp, typeEnc)
 
 /// Add a typed method implementation (`imp` from `sys.ffi.fnPtrTyped`) with an explicit
 /// Objective-C type encoding string (e.g. `objcMethodEncoding(imp)`).
 pub def objcAddMethodTyped(cls: Ptr, selName: String, imp: CFnPtr a, typeEnc: String): Bool =
-    c_class_addMethod(cls, c_sel_registerName(selName), sys.ffi.fnPtrRaw(imp), typeEnc)
+  c_class_addMethod(cls, c_sel_registerName(selName), sys.ffi.fnPtrRaw(imp), typeEnc)
 
 /// Structural field-list encoding for `extern data` C structs (`Field`, `Prod`).
 ///
@@ -387,8 +418,8 @@ pub def objcAddMethodTyped(cls: Ptr, selName: String, imp: CFnPtr a, typeEnc: St
 /// `Prod`, `Field`, `Datatype`) cannot be passed directly as Objective-C method parameters
 /// or return types.
 pub concept ObjcFields a {
-    /// Concatenate the Objective-C `@encode` strings of every field in `a`.
-    def objcEncodeFields(p: Proxy a): String
+  /// Concatenate the Objective-C `@encode` strings of every field in `a`.
+  def objcEncodeFields(p: Proxy a): String
 }
 
 /// Objective-C runtime `@encode` type encoding for method parameters and `extern data`
@@ -419,8 +450,8 @@ pub concept ObjcFields a {
 ///   than Sidra GC `ForeignPtr` boxes; accept `Ptr` / `Option Ptr` at the callback boundary and
 ///   retain/adopt with `idRetain` / `idAdopt`.
 pub concept ObjcEncode a {
-    /// Compute the Objective-C runtime type encoding string for `a` (e.g. `"q"`, `"d"`, `"@"`, `"{CGPoint=dd}"`).
-    def objcEncode(p: Proxy a): String
+  /// Compute the Objective-C runtime type encoding string for `a` (e.g. `"q"`, `"d"`, `"@"`, `"{CGPoint=dd}"`).
+  def objcEncode(p: Proxy a): String
 }
 
 instance ObjcEncode Bool { def objcEncode(_) = "B" }
@@ -438,13 +469,13 @@ instance ObjcEncode Sel { def objcEncode(_) = ":" }
 instance ObjcEncode Class { def objcEncode(_) = "#" }
 
 instance (ObjcEncode a) => ObjcFields (Field l a) {
-    def objcEncodeFields(p) = objcEncode(proxyField(p))
+  def objcEncodeFields(p) = objcEncode(proxyField(p))
 }
 instance (ObjcFields a, ObjcFields b) => ObjcFields (Prod a b) {
-    def objcEncodeFields(p) = objcEncodeFields(proxyProdL(p)) + objcEncodeFields(proxyProdR(p))
+  def objcEncodeFields(p) = objcEncodeFields(proxyProdL(p)) + objcEncodeFields(proxyProdR(p))
 }
 instance (KnownLabel l, ObjcFields a) => ObjcEncode (CStruct l a) {
-    def objcEncode(p) = "{" + labelName(proxyCStructLabel(p)) + "=" + objcEncodeFields(proxyCStruct(p)) + "}"
+  def objcEncode(p) = "{" + labelName(proxyCStructLabel(p)) + "=" + objcEncodeFields(proxyCStruct(p)) + "}"
 }
 
 /// Objective-C runtime `@encode` type encoding for method return positions (`Void` plus all
@@ -455,8 +486,8 @@ instance (KnownLabel l, ObjcFields a) => ObjcEncode (CStruct l a) {
 /// `instance ObjcReturn MyStatus`. Note: returning `String` (`"*"`) exposes a pointer into
 /// Sidra's GC-managed buffer; callers retaining it beyond the call must copy it or use `NSString`.
 pub concept ObjcReturn r {
-    /// Compute the Objective-C runtime return type encoding string for `r` (e.g. `"v"`, `"q"`, `"{CGRect=...}"`).
-    def objcEncodeReturn(p: Proxy r): String
+  /// Compute the Objective-C runtime return type encoding string for `r` (e.g. `"v"`, `"q"`, `"{CGRect=...}"`).
+  def objcEncodeReturn(p: Proxy r): String
 }
 
 instance ObjcReturn Void { def objcEncodeReturn(_) = "v" }
@@ -474,14 +505,14 @@ instance ObjcReturn (CFnPtr a) { def objcEncodeReturn(_) = "^?" }
 instance ObjcReturn Sel { def objcEncodeReturn(_) = ":" }
 instance ObjcReturn Class { def objcEncodeReturn(_) = "#" }
 instance (KnownLabel l, ObjcFields a) => ObjcReturn (CStruct l a) {
-    def objcEncodeReturn(p) = "{" + labelName(proxyCStructLabel(p)) + "=" + objcEncodeFields(proxyCStruct(p)) + "}"
+  def objcEncodeReturn(p) = "{" + labelName(proxyCStructLabel(p)) + "=" + objcEncodeFields(proxyCStruct(p)) + "}"
 }
 
 /// Marker concept for raw Objective-C `self` / `_cmd` pointer ABI types (`Ptr`,
 /// `Option Ptr`, and transparent newtypes over them).
 pub concept ObjcPtrLike p {
-    /// Static witness for pointer-like Objective-C receiver / selector types (zero runtime cost).
-    def objcPtrLikeWitness(p: Proxy p): Void
+  /// Static witness for pointer-like Objective-C receiver / selector types (zero runtime cost).
+  def objcPtrLikeWitness(p: Proxy p): Void
 }
 
 instance ObjcPtrLike Ptr { def objcPtrLikeWitness(_) = () }
@@ -492,9 +523,9 @@ instance ObjcPtrLike Class { def objcPtrLikeWitness(_) = () }
 /// Objective-C method implementation signature encoding for functions taking `(self, _cmd, ...)`
 /// and `CFnPtr` values wrapping them (0 to 6 extra arguments).
 pub concept ObjcMethodSig f {
-    /// Compute the Objective-C runtime method encoding string (e.g. `"v@:q"`) from a `Proxy f`
-    /// without evaluating any value of type `f`.
-    def objcMethodEncodingProxy(p: Proxy f): String
+  /// Compute the Objective-C runtime method encoding string (e.g. `"v@:q"`) from a `Proxy f`
+  /// without evaluating any value of type `f`.
+  def objcMethodEncodingProxy(p: Proxy f): String
 }
 
 def proxyCFnInner(p: Proxy (CFnPtr f)): Proxy f = Proxy
@@ -542,63 +573,63 @@ def proxyFn8A7(p: Proxy ((a0, a1, a2, a3, a4, a5, a6, a7) -> r)): Proxy a7 = Pro
 def proxyFn8R(p: Proxy ((a0, a1, a2, a3, a4, a5, a6, a7) -> r)): Proxy r = Proxy
 
 instance (ObjcMethodSig f) => ObjcMethodSig (CFnPtr f) {
-    def objcMethodEncodingProxy(p) = objcMethodEncodingProxy(proxyCFnInner(p))
+  def objcMethodEncodingProxy(p) = objcMethodEncodingProxy(proxyCFnInner(p))
 }
 
 instance (ObjcPtrLike s, ObjcPtrLike c, ObjcReturn r) => ObjcMethodSig ((s, c) -> r) {
-    def objcMethodEncodingProxy(p) = {
-        let _ = objcPtrLikeWitness(proxyFn2A0(p));
-        let _ = objcPtrLikeWitness(proxyFn2A1(p));
-        objcEncodeReturn(proxyFn2R(p)) + "@:"
-    }
+  def objcMethodEncodingProxy(p) = {
+    let _ = objcPtrLikeWitness(proxyFn2A0(p));
+    let _ = objcPtrLikeWitness(proxyFn2A1(p));
+    objcEncodeReturn(proxyFn2R(p)) + "@:"
+  }
 }
 
 instance (ObjcPtrLike s, ObjcPtrLike c, ObjcEncode a0, ObjcReturn r) => ObjcMethodSig ((s, c, a0) -> r) {
-    def objcMethodEncodingProxy(p) = {
-        let _ = objcPtrLikeWitness(proxyFn3A0(p));
-        let _ = objcPtrLikeWitness(proxyFn3A1(p));
-        objcEncodeReturn(proxyFn3R(p)) + "@:" + objcEncode(proxyFn3A2(p))
-    }
+  def objcMethodEncodingProxy(p) = {
+    let _ = objcPtrLikeWitness(proxyFn3A0(p));
+    let _ = objcPtrLikeWitness(proxyFn3A1(p));
+    objcEncodeReturn(proxyFn3R(p)) + "@:" + objcEncode(proxyFn3A2(p))
+  }
 }
 
 instance (ObjcPtrLike s, ObjcPtrLike c, ObjcEncode a0, ObjcEncode a1, ObjcReturn r) => ObjcMethodSig ((s, c, a0, a1) -> r) {
-    def objcMethodEncodingProxy(p) = {
-        let _ = objcPtrLikeWitness(proxyFn4A0(p));
-        let _ = objcPtrLikeWitness(proxyFn4A1(p));
-        objcEncodeReturn(proxyFn4R(p)) + "@:" + objcEncode(proxyFn4A2(p)) + objcEncode(proxyFn4A3(p))
-    }
+  def objcMethodEncodingProxy(p) = {
+    let _ = objcPtrLikeWitness(proxyFn4A0(p));
+    let _ = objcPtrLikeWitness(proxyFn4A1(p));
+    objcEncodeReturn(proxyFn4R(p)) + "@:" + objcEncode(proxyFn4A2(p)) + objcEncode(proxyFn4A3(p))
+  }
 }
 
 instance (ObjcPtrLike s, ObjcPtrLike c, ObjcEncode a0, ObjcEncode a1, ObjcEncode a2, ObjcReturn r) => ObjcMethodSig ((s, c, a0, a1, a2) -> r) {
-    def objcMethodEncodingProxy(p) = {
-        let _ = objcPtrLikeWitness(proxyFn5A0(p));
-        let _ = objcPtrLikeWitness(proxyFn5A1(p));
-        objcEncodeReturn(proxyFn5R(p)) + "@:" + objcEncode(proxyFn5A2(p)) + objcEncode(proxyFn5A3(p)) + objcEncode(proxyFn5A4(p))
-    }
+  def objcMethodEncodingProxy(p) = {
+    let _ = objcPtrLikeWitness(proxyFn5A0(p));
+    let _ = objcPtrLikeWitness(proxyFn5A1(p));
+    objcEncodeReturn(proxyFn5R(p)) + "@:" + objcEncode(proxyFn5A2(p)) + objcEncode(proxyFn5A3(p)) + objcEncode(proxyFn5A4(p))
+  }
 }
 
 instance (ObjcPtrLike s, ObjcPtrLike c, ObjcEncode a0, ObjcEncode a1, ObjcEncode a2, ObjcEncode a3, ObjcReturn r) => ObjcMethodSig ((s, c, a0, a1, a2, a3) -> r) {
-    def objcMethodEncodingProxy(p) = {
-        let _ = objcPtrLikeWitness(proxyFn6A0(p));
-        let _ = objcPtrLikeWitness(proxyFn6A1(p));
-        objcEncodeReturn(proxyFn6R(p)) + "@:" + objcEncode(proxyFn6A2(p)) + objcEncode(proxyFn6A3(p)) + objcEncode(proxyFn6A4(p)) + objcEncode(proxyFn6A5(p))
-    }
+  def objcMethodEncodingProxy(p) = {
+    let _ = objcPtrLikeWitness(proxyFn6A0(p));
+    let _ = objcPtrLikeWitness(proxyFn6A1(p));
+    objcEncodeReturn(proxyFn6R(p)) + "@:" + objcEncode(proxyFn6A2(p)) + objcEncode(proxyFn6A3(p)) + objcEncode(proxyFn6A4(p)) + objcEncode(proxyFn6A5(p))
+  }
 }
 
 instance (ObjcPtrLike s, ObjcPtrLike c, ObjcEncode a0, ObjcEncode a1, ObjcEncode a2, ObjcEncode a3, ObjcEncode a4, ObjcReturn r) => ObjcMethodSig ((s, c, a0, a1, a2, a3, a4) -> r) {
-    def objcMethodEncodingProxy(p) = {
-        let _ = objcPtrLikeWitness(proxyFn7A0(p));
-        let _ = objcPtrLikeWitness(proxyFn7A1(p));
-        objcEncodeReturn(proxyFn7R(p)) + "@:" + objcEncode(proxyFn7A2(p)) + objcEncode(proxyFn7A3(p)) + objcEncode(proxyFn7A4(p)) + objcEncode(proxyFn7A5(p)) + objcEncode(proxyFn7A6(p))
-    }
+  def objcMethodEncodingProxy(p) = {
+    let _ = objcPtrLikeWitness(proxyFn7A0(p));
+    let _ = objcPtrLikeWitness(proxyFn7A1(p));
+    objcEncodeReturn(proxyFn7R(p)) + "@:" + objcEncode(proxyFn7A2(p)) + objcEncode(proxyFn7A3(p)) + objcEncode(proxyFn7A4(p)) + objcEncode(proxyFn7A5(p)) + objcEncode(proxyFn7A6(p))
+  }
 }
 
 instance (ObjcPtrLike s, ObjcPtrLike c, ObjcEncode a0, ObjcEncode a1, ObjcEncode a2, ObjcEncode a3, ObjcEncode a4, ObjcEncode a5, ObjcReturn r) => ObjcMethodSig ((s, c, a0, a1, a2, a3, a4, a5) -> r) {
-    def objcMethodEncodingProxy(p) = {
-        let _ = objcPtrLikeWitness(proxyFn8A0(p));
-        let _ = objcPtrLikeWitness(proxyFn8A1(p));
-        objcEncodeReturn(proxyFn8R(p)) + "@:" + objcEncode(proxyFn8A2(p)) + objcEncode(proxyFn8A3(p)) + objcEncode(proxyFn8A4(p)) + objcEncode(proxyFn8A5(p)) + objcEncode(proxyFn8A6(p)) + objcEncode(proxyFn8A7(p))
-    }
+  def objcMethodEncodingProxy(p) = {
+    let _ = objcPtrLikeWitness(proxyFn8A0(p));
+    let _ = objcPtrLikeWitness(proxyFn8A1(p));
+    objcEncodeReturn(proxyFn8R(p)) + "@:" + objcEncode(proxyFn8A2(p)) + objcEncode(proxyFn8A3(p)) + objcEncode(proxyFn8A4(p)) + objcEncode(proxyFn8A5(p)) + objcEncode(proxyFn8A6(p)) + objcEncode(proxyFn8A7(p))
+  }
 }
 
 /// Derive the Objective-C runtime method type encoding string (e.g. `"v@:q"`) from any
@@ -608,145 +639,145 @@ instance (ObjcPtrLike s, ObjcPtrLike c, ObjcEncode a0, ObjcEncode a1, ObjcEncode
 /// call-by-value Sidra function and evaluates `fn` once; pass a `Proxy f` to
 /// `objcMethodEncodingProxy` if you need an encoding without evaluating an expression.
 pub def (ObjcMethodSig f) => objcMethodEncoding(fn: f): String =
-    objcMethodEncodingProxy(proxyOf(fn))
+  objcMethodEncodingProxy(proxyOf(fn))
 
 /// Count the expected Objective-C argument arity from selector string `selName` (number of `':'` bytes).
 pub verified def objcSelectorArity(selName: String): Int
-    ensures r -> r >= 0 && r <= strLen(selName)
+  ensures r -> r >= 0 && r <= strLen(selName)
 = {
-    let n = strLen(selName);
-    let i = cell 0;
-    let count = cell 0;
-    while (@i < n)
-        invariant @i >= 0 && @i <= n && @count >= 0 && @count <= @i
-        decreases n - @i
-    {
-        if (strByteAt(selName, @i) == 58) count <- @count + 1;
-        i <- @i + 1
-    };
-    @count
+  let n = strLen(selName);
+  let i = cell 0;
+  let count = cell 0;
+  while (@i < n)
+    invariant @i >= 0 && @i <= n && @count >= 0 && @count <= @i
+    decreases n - @i
+  {
+    if (strByteAt(selName, @i) == 58) count <- @count + 1;
+    i <- @i + 1
+  };
+  @count
 }
 
 /// Count top-level Objective-C argument type slots after `(ret, @, :)` in an `@encode` string.
 /// Returns `-1` if `enc` does not contain the standard `@:` receiver/selector header.
 pub verified def objcEncodingArity(enc: String): Int = {
-    let n = strLen(enc);
-    let i = cell 0;
-    // Skip return type token (handling nested `{...}` or pointer prefixes `^`/`r`)
-    let depth = cell 0;
-    let foundHeader = cell false;
-    while (@i < n && !@foundHeader)
-        invariant @i >= 0 && @i <= n && @depth >= 0 && @depth <= @i
-        decreases n - @i
-    {
-        let b = strByteAt(enc, @i);
-        if (b == 123) {
-            depth <- @depth + 1;
-            i <- @i + 1
-        } else if (b == 125) {
-            if (@depth > 0) depth <- @depth - 1;
-            i <- @i + 1
-        } else if (@depth == 0 && b == 64 && @i + 1 < n && strByteAt(enc, @i + 1) == 58) {
-            i <- @i + 2;
-            foundHeader <- true
-        } else {
-            i <- @i + 1
-        }
-    };
-    if (!@foundHeader) -1
-    else {
-        let count = cell 0;
-        let pDepth = cell 0;
-        let inPrefix = cell false;
-        while (@i < n)
-            invariant @i >= 0 && @i <= n && @count >= 0 && @count <= @i && @pDepth >= 0 && @pDepth <= @i
-            decreases n - @i
-        {
-            let b = strByteAt(enc, @i);
-            if (b == 123) {
-                if (@pDepth == 0 && !@inPrefix) count <- @count + 1;
-                inPrefix <- false;
-                pDepth <- @pDepth + 1;
-                i <- @i + 1
-            } else if (b == 125) {
-                if (@pDepth > 0) pDepth <- @pDepth - 1;
-                i <- @i + 1
-            } else if (@pDepth > 0) {
-                i <- @i + 1
-            } else if (b == 94 || b == 114) {
-                // `^` pointer or `r` const qualifier precedes the pointee token
-                if (!@inPrefix) {
-                    count <- @count + 1;
-                    inPrefix <- true
-                };
-                i <- @i + 1
-            } else if (b >= 48 && b <= 57) {
-                // Ignore stack-frame offset digits if present
-                i <- @i + 1
-            } else {
-                if (!@inPrefix) count <- @count + 1;
-                inPrefix <- false;
-                i <- @i + 1
-            }
-        };
-        @count
+  let n = strLen(enc);
+  let i = cell 0;
+  // Skip return type token (handling nested `{...}` or pointer prefixes `^`/`r`)
+  let depth = cell 0;
+  let foundHeader = cell false;
+  while (@i < n && !@foundHeader)
+    invariant @i >= 0 && @i <= n && @depth >= 0 && @depth <= @i
+    decreases n - @i
+  {
+    let b = strByteAt(enc, @i);
+    if (b == 123) {
+      depth <- @depth + 1;
+      i <- @i + 1
+    } else if (b == 125) {
+      if (@depth > 0) depth <- @depth - 1;
+      i <- @i + 1
+    } else if (@depth == 0 && b == 64 && @i + 1 < n && strByteAt(enc, @i + 1) == 58) {
+      i <- @i + 2;
+      foundHeader <- true
+    } else {
+      i <- @i + 1
     }
+  };
+  if (!@foundHeader) -1
+  else {
+    let count = cell 0;
+    let pDepth = cell 0;
+    let inPrefix = cell false;
+    while (@i < n)
+      invariant @i >= 0 && @i <= n && @count >= 0 && @count <= @i && @pDepth >= 0 && @pDepth <= @i
+      decreases n - @i
+    {
+      let b = strByteAt(enc, @i);
+      if (b == 123) {
+        if (@pDepth == 0 && !@inPrefix) count <- @count + 1;
+        inPrefix <- false;
+        pDepth <- @pDepth + 1;
+        i <- @i + 1
+      } else if (b == 125) {
+        if (@pDepth > 0) pDepth <- @pDepth - 1;
+        i <- @i + 1
+      } else if (@pDepth > 0) {
+        i <- @i + 1
+      } else if (b == 94 || b == 114) {
+        // `^` pointer or `r` const qualifier precedes the pointee token
+        if (!@inPrefix) {
+          count <- @count + 1;
+          inPrefix <- true
+        };
+        i <- @i + 1
+      } else if (b >= 48 && b <= 57) {
+        // Ignore stack-frame offset digits if present
+        i <- @i + 1
+      } else {
+        if (!@inPrefix) count <- @count + 1;
+        inPrefix <- false;
+        i <- @i + 1
+      }
+    };
+    @count
+  }
 }
 
 /// Add a typed method implementation (`imp` from `sys.ffi.fnPtrTyped`), deriving its
 /// Objective-C runtime type encoding automatically from `imp`'s type signature.
 pub def (ObjcMethodSig f) => objcAddMethodAuto(cls: Ptr, selName: String, imp: CFnPtr f): Bool =
-    c_class_addMethod(cls, c_sel_registerName(selName), sys.ffi.fnPtrRaw(imp), objcMethodEncoding(imp))
+  c_class_addMethod(cls, c_sel_registerName(selName), sys.ffi.fnPtrRaw(imp), objcMethodEncoding(imp))
 
 /// Add a typed method implementation after verifying that `selName`'s colon arity matches
 /// `imp`'s parameter count beyond `(self, _cmd)`.
 pub def (ObjcMethodSig f) => objcAddMethodAutoChecked(cls: Ptr, selName: String, imp: CFnPtr f): Result Void String = {
-    let enc = objcMethodEncoding(imp);
-    let selArity = objcSelectorArity(selName);
-    let impArity = objcEncodingArity(enc);
-    if (selArity != impArity) {
-        Err("objcAddMethodAutoChecked: selector '" + selName + "' expects " + intToStr(selArity)
-            + " args, but IMP encoding '" + enc + "' has " + intToStr(impArity) + " args beyond (self, _cmd)")
-    } else if (c_class_addMethod(cls, c_sel_registerName(selName), sys.ffi.fnPtrRaw(imp), enc)) {
-        Ok(())
-    } else {
-        Err("objcAddMethodAutoChecked: class_addMethod failed for selector '" + selName + "'")
-    }
+  let enc = objcMethodEncoding(imp);
+  let selArity = objcSelectorArity(selName);
+  let impArity = objcEncodingArity(enc);
+  if (selArity != impArity) {
+    Err("objcAddMethodAutoChecked: selector '" + selName + "' expects " + intToStr(selArity)
+      + " args, but IMP encoding '" + enc + "' has " + intToStr(impArity) + " args beyond (self, _cmd)")
+  } else if (c_class_addMethod(cls, c_sel_registerName(selName), sys.ffi.fnPtrRaw(imp), enc)) {
+    Ok(())
+  } else {
+    Err("objcAddMethodAutoChecked: class_addMethod failed for selector '" + selName + "'")
+  }
 }
 
 /// Attach an Objective-C protocol by name to a class under construction.
 pub def objcAddProtocol(cls: Ptr, protoName: String): Bool =
-    c_objc_add_protocol(cls, protoName) != 0
+  c_objc_add_protocol(cls, protoName) != 0
 
 /// Finalize and register a dynamically allocated Objective-C class with the runtime.
 pub def objcRegisterClass(cls: Ptr): Void = c_objc_registerClassPair(cls)
 
 /// Attach a GC handle (`sys.gc.pin`) to any Objective-C object; automatically unpins on ObjC `dealloc`.
 pub def objcSetAssocHandle(obj: Ptr, key: Ptr, handle: Int64): Void =
-    c_objc_set_assoc_handle(obj, key, handle)
+  c_objc_set_assoc_handle(obj, key, handle)
 
 /// Clear an associated GC handle on an Objective-C object immediately (triggers `SidraAssocHandleBox` dealloc / unpin).
 pub def objcClearAssocHandle(obj: Ptr, key: Ptr): Void =
-    c_objc_set_assoc_handle(obj, key, 0)
+  c_objc_set_assoc_handle(obj, key, 0)
 
 /// Attach a typed `GCHandle a` (from `sys.gc.pin`) to any Objective-C object; automatically unpins on ObjC `dealloc`.
 pub def objcSetAssocPinned(obj: Ptr, key: Ptr, handle: GCHandle a): Void =
-    c_objc_set_assoc_handle(obj, key, sys.gc.raw(handle))
+  c_objc_set_assoc_handle(obj, key, sys.gc.raw(handle))
 
 /// Pin `val` into a typed `GCHandle a` and attach it to `obj` so it is automatically unpinned on ObjC `dealloc`.
 pub def objcAttachPinned(obj: Ptr, key: Ptr, val: a): GCHandle a = {
-    let h = sys.gc.pin(val);
-    c_objc_set_assoc_handle(obj, key, sys.gc.raw(h));
-    h
+  let h = sys.gc.pin(val);
+  c_objc_set_assoc_handle(obj, key, sys.gc.raw(h));
+  h
 }
 
 /// Retrieve an associated GC handle previously attached via `objcSetAssocHandle` or `objcSetAssocPinned` (0 if unset).
 pub def objcGetAssocHandle(obj: Ptr, key: Ptr): Int64 =
-    c_objc_get_assoc_handle(obj, key)
+  c_objc_get_assoc_handle(obj, key)
 
 /// Safely dereference an associated pinned Sidra value attached via `objcSetAssocPinned` or `objcAttachPinned`.
 pub def objcGetAssocPinned(obj: Ptr, key: Ptr): Option a =
-    sys.gc.tryDeref(c_objc_get_assoc_pinned(obj, key))
+  sys.gc.tryDeref(c_objc_get_assoc_pinned(obj, key))
 
 /// Opaque phantom-typed association key for attaching a GC-pinned state value `st` to ObjC instances.
 /// Automatically unpins when the ObjC instance deallocates.
@@ -757,49 +788,49 @@ pub def stateKeyNew(): StateKey st = StateKey(sys.ffi.allocBytes(8))
 
 /// Pin `val` and attach it to Objective-C object `obj` under typed `key` (auto-unpinned on `dealloc`).
 pub def stateSet(obj: Ptr, key: StateKey st, val: st): GCHandle st = match key {
-    StateKey(k) -> objcAttachPinned(obj, k, val),
+  StateKey(k) -> objcAttachPinned(obj, k, val),
 }
 
 /// Retrieve the typed state `st` attached to Objective-C object `obj` under `key`.
 pub def stateGet(obj: Ptr, key: StateKey st): Option st = match key {
-    StateKey(k) -> objcGetAssocPinned(obj, k),
+  StateKey(k) -> objcGetAssocPinned(obj, k),
 }
 
 /// Clear and immediately unpin the typed state attached to `obj` under `key`.
 pub def stateClear(obj: Ptr, key: StateKey st): Void = match key {
-    StateKey(k) -> objcClearAssocHandle(obj, k),
+  StateKey(k) -> objcClearAssocHandle(obj, k),
 }
 
 /// Declarative Objective-C dynamic subclass builder paired with a typed per-instance `StateKey st`.
 pub data ClassBuilder st {
-    cbCls: Ptr,
-    cbStateKey: StateKey st,
+  cbCls: Ptr,
+  cbStateKey: StateKey st,
 }
 
 /// Start building a new Objective-C subclass of `superName` named `className` with typed instance state `st`.
 pub def classBuilderNew(superName: String, className: String): Option (ClassBuilder st) =
-    match objcAllocateClass(superName, className) {
-        None -> None,
-        Some(c) -> Some(ClassBuilder { cbCls: c, cbStateKey: stateKeyNew() }),
-    }
+  match objcAllocateClass(superName, className) {
+    None -> None,
+    Some(c) -> Some(ClassBuilder { cbCls: c, cbStateKey: stateKeyNew() }),
+  }
 
 /// Add a typed method implementation to `builder`, checking selector colon arity and deriving `@encode`.
 pub def (ObjcMethodSig f) => classBuilderAddMethod(builder: ClassBuilder st, selName: String, imp: CFnPtr f): Result Void String =
-    objcAddMethodAutoChecked(builder.cbCls, selName, imp)
+  objcAddMethodAutoChecked(builder.cbCls, selName, imp)
 
 /// Attach an Objective-C protocol by name to `builder`.
 pub def classBuilderAddProtocol(builder: ClassBuilder st, protoName: String): Bool =
-    objcAddProtocol(builder.cbCls, protoName)
+  objcAddProtocol(builder.cbCls, protoName)
 
 /// Finalize and register the Objective-C class, returning its typed `StateKey st` for IMP callbacks.
 pub def classBuilderRegister(builder: ClassBuilder st): StateKey st = {
-    objcRegisterClass(builder.cbCls);
-    builder.cbStateKey
+  objcRegisterClass(builder.cbCls);
+  builder.cbStateKey
 }
 
 def __sdrBlkTramp0(h: GCHandle (() -> Void)): Void = {
-    let f = sys.gc.deref(h);
-    f()
+  let f = sys.gc.deref(h);
+  f()
 }
 
 def ptrIsNull(p: Ptr): Bool = i32ToInt(c_objc_ptr_is_null(p)) != 0
@@ -808,13 +839,13 @@ def ptrIsNull(p: Ptr): Bool = i32ToInt(c_objc_ptr_is_null(p)) != 0
 /// deallocates. Multiple hooks on the same `obj` fire in LIFO order without overwriting each other.
 /// `cb` must not capture a strong `Id` to `obj` itself (use `WeakId` or raw `Ptr`).
 pub def objcOnDealloc(obj: Ptr, cb: () -> Void): Void =
-    if (!ptrIsNull(obj)) {
-        c_objc_add_dealloc_hook(obj, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
-    }
+  if (!ptrIsNull(obj)) {
+    c_objc_add_dealloc_hook(obj, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
+  }
 
 /// Create a fresh `ObjcScope` teardown bag.
 pub def objcScopeNew(): ObjcScope =
-    ObjcScope { osDisposed: cell false, osCleanups: cell (vecNew()) }
+  ObjcScope { osDisposed: cell false, osCleanups: cell (vecNew()) }
 
 /// Return `true` if `scope` has already been disposed.
 pub def objcScopeIsDisposed(scope: ObjcScope): Bool = @scope.osDisposed
@@ -822,94 +853,94 @@ pub def objcScopeIsDisposed(scope: ObjcScope): Bool = @scope.osDisposed
 /// Register a cleanup closure to run in LIFO order when `scope` is disposed.
 /// If `scope` is already disposed, runs `cleanup` immediately.
 pub def objcScopeOnDispose(scope: ObjcScope, cleanup: () -> Void): Void =
-    if (@scope.osDisposed) cleanup()
-    else vecPush(@scope.osCleanups, cleanup)
+  if (@scope.osDisposed) cleanup()
+  else vecPush(@scope.osCleanups, cleanup)
 
 /// Deterministically run all registered cleanups in LIFO order inside an `@autoreleasepool` and clear
 /// all retained cleanup closures. Idempotent and safe against re-entrant calls.
 pub def objcScopeDispose(scope: ObjcScope): Void =
-    if (!@scope.osDisposed) {
-        scope.osDisposed <- true;
-        let hooks = @scope.osCleanups;
-        scope.osCleanups <- vecNew();
-        withAutoreleasePool(() -> {
-            let i = cell (vecLen(hooks) - 1);
-            while (@i >= 0) {
-                match vecGet(hooks, @i) { Some(fn) -> fn(), None -> () };
-                i <- @i - 1
-            }
-        })
-    }
+  if (!@scope.osDisposed) {
+    scope.osDisposed <- true;
+    let hooks = @scope.osCleanups;
+    scope.osCleanups <- vecNew();
+    withAutoreleasePool(() -> {
+      let i = cell (vecLen(hooks) - 1);
+      while (@i >= 0) {
+        match vecGet(hooks, @i) { Some(fn) -> fn(), None -> () };
+        i <- @i - 1
+      }
+    })
+  }
 
 /// Attach `scope` to Objective-C `owner` so `objcScopeDispose(scope)` runs automatically when `owner`
 /// deallocates. If `owner` is null, disposes `scope` immediately.
 pub def objcScopeAttach(owner: Ptr, scope: ObjcScope): Void =
-    if (ptrIsNull(owner)) objcScopeDispose(scope)
-    else objcOnDealloc(owner, () -> objcScopeDispose(scope))
+  if (ptrIsNull(owner)) objcScopeDispose(scope)
+  else objcOnDealloc(owner, () -> objcScopeDispose(scope))
 
 /// Register a use-after-free-safe cleanup on `scope` targeting `obj`: when `scope` disposes, runs
 /// `cleanup(p)` only if `obj` is still alive (checked atomically via `WeakId`).
 pub def objcScopeWithWeak(scope: ObjcScope, obj: Ptr, cleanup: Ptr -> Void): Void =
-    if (!ptrIsNull(obj)) {
-        let w: WeakId NSObject = weakIdFromPtr(obj);
-        objcScopeOnDispose(scope, () -> { let _ = withWeakId(w, cleanup); () })
-    }
+  if (!ptrIsNull(obj)) {
+    let w: WeakId NSObject = weakIdFromPtr(obj);
+    objcScopeOnDispose(scope, () -> { let _ = withWeakId(w, cleanup); () })
+  }
 
 /// Pin `val`, attach it to `obj` under `key`, and register a `WeakId`-guarded `objcClearAssocHandle`
 /// on `scope` so the Sidra GC root is deterministically unpinned when `scope` disposes even if `obj`
 /// itself stays alive.
 pub def objcScopePinAssoc(scope: ObjcScope, obj: Ptr, key: Ptr, val: a): GCHandle a = {
-    let h = sys.gc.pin(val);
-    if (@scope.osDisposed || ptrIsNull(obj) || ptrIsNull(key)) {
-        sys.gc.unpin(h);
-        h
-    } else {
-        c_objc_set_assoc_handle(obj, key, sys.gc.raw(h));
-        objcScopeWithWeak(scope, obj, (p) -> objcClearAssocHandle(p, key));
-        h
-    }
+  let h = sys.gc.pin(val);
+  if (@scope.osDisposed || ptrIsNull(obj) || ptrIsNull(key)) {
+    sys.gc.unpin(h);
+    h
+  } else {
+    c_objc_set_assoc_handle(obj, key, sys.gc.raw(h));
+    objcScopeWithWeak(scope, obj, (p) -> objcClearAssocHandle(p, key));
+    h
+  }
 }
 
 /// Attach a raw GC handle to `obj` under `key` and register a `WeakId`-guarded `objcClearAssocHandle`
 /// on `scope`. Frees `handle` immediately if `scope` is already disposed or `obj`/`key` is null.
 pub def objcScopeSetAssocHandle(scope: ObjcScope, obj: Ptr, key: Ptr, handle: Int64): Void =
-    if (@scope.osDisposed || ptrIsNull(obj) || ptrIsNull(key)) {
-        if (handle != 0) c_rc_unpin(handle)
-    } else {
-        c_objc_set_assoc_handle(obj, key, handle);
-        objcScopeWithWeak(scope, obj, (p) -> objcClearAssocHandle(p, key))
-    }
+  if (@scope.osDisposed || ptrIsNull(obj) || ptrIsNull(key)) {
+    if (handle != 0) c_rc_unpin(handle)
+  } else {
+    c_objc_set_assoc_handle(obj, key, handle);
+    objcScopeWithWeak(scope, obj, (p) -> objcClearAssocHandle(p, key))
+  }
 
 /// Adopt a `+1` Objective-C object `raw` into `scope` so `objcReleaseRaw(raw)` is called
 /// deterministically when `scope` disposes (without waiting for GC finalization), returning a `WeakId a`.
 pub def objcScopeAdopt(scope: ObjcScope, raw: Ptr): WeakId a =
-    if (ptrIsNull(raw)) weakIdFromOpt(None)
-    else if (@scope.osDisposed) {
-        objcReleaseRaw(raw);
-        weakIdFromOpt(None)
-    } else {
-        let w: WeakId a = weakIdFromPtr(raw);
-        objcScopeOnDispose(scope, () -> objcReleaseRaw(raw));
-        w
-    }
+  if (ptrIsNull(raw)) weakIdFromOpt(None)
+  else if (@scope.osDisposed) {
+    objcReleaseRaw(raw);
+    weakIdFromOpt(None)
+  } else {
+    let w: WeakId a = weakIdFromPtr(raw);
+    objcScopeOnDispose(scope, () -> objcReleaseRaw(raw));
+    w
+  }
 
 /// Retain a borrowed `+0` Objective-C object `raw` into `scope` so `objcReleaseRaw(raw)` is called
 /// deterministically when `scope` disposes, returning a `WeakId a`.
 pub def objcScopeRetain(scope: ObjcScope, raw: Ptr): WeakId a =
-    if (ptrIsNull(raw) || @scope.osDisposed) weakIdFromOpt(None)
-    else {
-        let _ = objcRetainRaw(raw);
-        objcScopeAdopt(scope, raw)
-    }
+  if (ptrIsNull(raw) || @scope.osDisposed) weakIdFromOpt(None)
+  else {
+    let _ = objcRetainRaw(raw);
+    objcScopeAdopt(scope, raw)
+  }
 
 /// Create a `DeallocProbe` observing Objective-C object `obj` (returns an already-deallocated probe for null).
 pub def objcDeallocProbe(obj: Ptr): DeallocProbe =
-    if (ptrIsNull(obj)) DeallocProbe { dpDeallocated: cell true, dpWeak: weakIdFromOpt(None) }
-    else {
-        let dead = cell false;
-        objcOnDealloc(obj, () -> dead <- true);
-        DeallocProbe { dpDeallocated: dead, dpWeak: weakIdFromPtr(obj) }
-    }
+  if (ptrIsNull(obj)) DeallocProbe { dpDeallocated: cell true, dpWeak: weakIdFromOpt(None) }
+  else {
+    let dead = cell false;
+    objcOnDealloc(obj, () -> dead <- true);
+    DeallocProbe { dpDeallocated: dead, dpWeak: weakIdFromPtr(obj) }
+  }
 
 /// Return `true` once the probed Objective-C object's `dealloc` has run.
 pub def probeIsDeallocated(p: DeallocProbe): Bool = @p.dpDeallocated
@@ -917,84 +948,164 @@ pub def probeIsDeallocated(p: DeallocProbe): Bool = @p.dpDeallocated
 /// Return `true` if the probed Objective-C object has not deallocated and can still be weakly loaded.
 /// Uses `withWeakId` so probing never extends the target's ObjC lifetime into the Sidra GC heap.
 pub def probeIsAlive(p: DeallocProbe): Bool =
-    !@p.dpDeallocated && match withWeakId(p.dpWeak, (_p) -> true) { Some(_) -> true, None -> false }
+  !@p.dpDeallocated && match withWeakId(p.dpWeak, (_p) -> true) { Some(_) -> true, None -> false }
 
 def __sdrBlkTramp1Ptr(h: GCHandle (Ptr -> Void), a0: Ptr): Void = {
-    let f = sys.gc.deref(h);
-    f(a0)
+  let f = sys.gc.deref(h);
+  f(a0)
 }
 
 def __sdrBlkTramp2Ptr(h: GCHandle ((Ptr, Ptr) -> Void), a0: Ptr, a1: Ptr): Void = {
-    let f = sys.gc.deref(h);
-    f(a0, a1)
+  let f = sys.gc.deref(h);
+  f(a0, a1)
+}
+
+def __sdrBlkTramp3Ptr(h: GCHandle ((Ptr, Ptr, Ptr) -> Void), a0: Ptr, a1: Ptr, a2: Ptr): Void = {
+  let f = sys.gc.deref(h);
+  f(a0, a1, a2)
+}
+
+def __sdrBlkTrampBoolPtr(h: GCHandle ((Bool, Ptr) -> Void), a0: Int32, a1: Ptr): Void = {
+  let f = sys.gc.deref(h);
+  f(a0 != 0i32, a1)
 }
 
 def __sdrBlkTramp1I64(h: GCHandle (Int64 -> Void), a0: Int64): Void = {
-    let f = sys.gc.deref(h);
-    f(a0)
+  let f = sys.gc.deref(h);
+  f(a0)
 }
 
-def __sdrBlkTramp1Bool(h: GCHandle (Bool -> Void), a0: Int): Void = {
-    let f = sys.gc.deref(h);
-    f(a0 != 0)
+def __sdrBlkTramp1Bool(h: GCHandle (Bool -> Void), a0: Int32): Void = {
+  let f = sys.gc.deref(h);
+  f(a0 != 0i32)
 }
 
 /// Create a heap-allocated Objective-C Block (`void (^)(void)`) backed by a Sidra closure.
 pub def objcBlock0(cb: () -> Void): ForeignPtr =
-    c_block_new_0(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
+  c_block_new_0(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Create a heap-allocated Objective-C Block (`void (^)(id)`) backed by a Sidra closure.
 pub def objcBlock1Ptr(cb: Ptr -> Void): ForeignPtr =
-    c_block_new_1p(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp1Ptr)), sys.gc.raw(sys.gc.pin(cb)))
+  c_block_new_1p(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp1Ptr)), sys.gc.raw(sys.gc.pin(cb)))
 
-/// Create a heap-allocated Objective-C Block (`void (^)(id, id)` — e.g. ScreenCaptureKit / Speech completion handlers).
+/// Create a heap-allocated Objective-C Block (`void (^)(id, id)` — e.g. ScreenCaptureKit / Speech / ASWebAuth completion handlers).
 pub def objcBlock2Ptr(cb: (Ptr, Ptr) -> Void): ForeignPtr =
-    c_block_new_2p(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp2Ptr)), sys.gc.raw(sys.gc.pin(cb)))
+  c_block_new_2p(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp2Ptr)), sys.gc.raw(sys.gc.pin(cb)))
+
+/// Create a heap-allocated Objective-C Block (`void (^)(id, id, id)` — e.g. NSURLSession completion handlers).
+pub def objcBlock3Ptr(cb: (Ptr, Ptr, Ptr) -> Void): ForeignPtr =
+  c_block_new_3p(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp3Ptr)), sys.gc.raw(sys.gc.pin(cb)))
+
+/// Create a heap-allocated Objective-C Block (`void (^)(BOOL, id)` — e.g. LAContext / PHPhotoLibrary completion handlers).
+pub def objcBlockBoolPtr(cb: (Bool, Ptr) -> Void): ForeignPtr =
+  c_block_new_bp(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTrampBoolPtr)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Create a heap-allocated Objective-C Block (`void (^)(int64_t)`) backed by a Sidra closure.
 pub def objcBlock1I64(cb: Int64 -> Void): ForeignPtr =
-    c_block_new_1i64(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp1I64)), sys.gc.raw(sys.gc.pin(cb)))
+  c_block_new_1i64(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp1I64)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Create a heap-allocated Objective-C Block (`void (^)(BOOL)` — e.g. UIView animation completion).
 pub def objcBlock1Bool(cb: Bool -> Void): ForeignPtr =
-    c_block_new_1b(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp1Bool)), sys.gc.raw(sys.gc.pin(cb)))
+  c_block_new_1b(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp1Bool)), sys.gc.raw(sys.gc.pin(cb)))
+
+/// Invoke an incoming Objective-C Block with signature `void (^)(void)`.
+pub def objcBlockInvoke0(blk: local Ptr): Void = c_block_invoke_0(blk)
+
+/// Invoke an incoming Objective-C Block with signature `void (^)(id)` with a borrowed `local Ptr`.
+pub def objcBlockInvoke1Ptr(blk: local Ptr, a0: local Ptr): Void = c_block_invoke_1p(blk, a0)
+
+/// Invoke an incoming Objective-C Block with signature `void (^)(id _Nullable)` with an `Option Ptr`.
+pub def objcBlockInvoke1PtrOpt(blk: local Ptr, a0: Option Ptr): Void = c_block_invoke_1p_opt(blk, a0)
+
+/// Invoke an incoming Objective-C Block with signature `void (^)(BOOL)`.
+pub def objcBlockInvoke1Bool(blk: local Ptr, a0: Bool): Void = c_block_invoke_1b(blk, if (a0) 1i32 else 0i32)
+
+/// Invoke an incoming Objective-C Block with signature `void (^)(NSInteger)`.
+pub def objcBlockInvoke1I64(blk: local Ptr, a0: Int64): Void = c_block_invoke_1i64(blk, a0)
+
+/// Invoke an incoming Objective-C Block with signature `void (^)(NSInteger, id)`.
+pub def objcBlockInvoke2I64Ptr(blk: local Ptr, a0: Int64, a1: local Ptr): Void = c_block_invoke_2i64p(blk, a0, a1)
 
 /// Create a custom-signature Objective-C Block with a user `CFnPtr` invoke function taking `(blockPtr: Ptr, ...)`.
 pub def objcBlockCustom(customInvoke: Ptr, handle: Int64): ForeignPtr =
-    c_block_new_custom(customInvoke, handle)
+  c_block_new_custom(customInvoke, handle)
 
 /// Read the GC handle stored inside a custom Objective-C Block from within its invoke callback.
 pub def objcBlockHandle(blockPtr: Ptr): Int64 =
-    c_block_get_handle(blockPtr)
+  c_block_get_handle(blockPtr)
 
 def qosToCode(qos: DispatchQoS): Int32 = match qos {
-    QosBackground -> intToI32(0),
-    QosUtility -> intToI32(1),
-    QosDefault -> intToI32(2),
-    QosUserInitiated -> intToI32(3),
-    QosUserInteractive -> intToI32(4),
+  QosBackground -> intToI32(0),
+  QosUtility -> intToI32(1),
+  QosDefault -> intToI32(2),
+  QosUserInitiated -> intToI32(3),
+  QosUserInteractive -> intToI32(4),
 }
+
+/// Return `true` if the current OS thread is the Apple main thread (`pthread_main_np() != 0`).
+pub def dispatchIsMainThread(): Bool = c_objc_is_main_thread() != 0i32
 
 /// Create a GC-managed serial Grand Central Dispatch queue with `DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM`.
 /// Automatically calls `dispatch_release` when collected by Sidra's GC.
 pub def dispatchQueueSerial(label: String, qos: DispatchQoS): DispatchQueue =
-    DispatchQueue(c_dispatch_queue_serial_new(label, qosToCode(qos)))
+  DispatchQueue(c_dispatch_queue_serial_new(label, qosToCode(qos)))
+
+/// Borrow the underlying `dispatch_queue_t` raw pointer of `queue` as a `local Ptr`.
+pub def withDispatchQueue(queue: DispatchQueue, f: (local Ptr) ->[local] r): r = match queue {
+  DispatchQueue(fp) -> sys.ffi.withForeign(fp, f),
+}
 
 /// Enqueue a one-shot closure asynchronously on the main GCD queue inside an `@autoreleasepool`.
 pub def dispatchMainAsync(cb: () -> Void): Void =
-    c_dispatch_main_async(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
+  c_dispatch_main_async(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
+
+/// Execute a one-shot closure synchronously on the main GCD queue (inline if already on main thread) inside an `@autoreleasepool`.
+pub def dispatchMainSync(cb: () -> Void): Void =
+  c_dispatch_main_sync(sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Enqueue a one-shot closure on the main GCD queue after `delayMs` milliseconds inside an `@autoreleasepool`.
 pub def dispatchMainAfterMs(delayMs: Int, cb: () -> Void): Void =
-    c_dispatch_main_after_ms(delayMs, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
+  c_dispatch_main_after_ms(delayMs, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Enqueue a one-shot closure asynchronously on a `DispatchQueue` inside an `@autoreleasepool`.
 pub def dispatchAsync(queue: DispatchQueue, cb: () -> Void): Void =
-    c_dispatch_async_on(queue, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
+  c_dispatch_async_on(queue, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
 
 /// Execute a one-shot closure synchronously on a `DispatchQueue` inside an `@autoreleasepool`.
 pub def dispatchSync(queue: DispatchQueue, cb: () -> Void): Void =
-    c_dispatch_sync_on(queue, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
+  c_dispatch_sync_on(queue, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
+
+/// Enqueue a one-shot closure asynchronously on a global concurrent GCD queue with the given `qos`.
+pub def dispatchGlobalAsync(qos: DispatchQoS, cb: () -> Void): Void =
+  c_dispatch_global_async(qosToCode(qos), sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
+
+/// Enqueue a one-shot closure on a `DispatchQueue` after `delayMs` milliseconds inside an `@autoreleasepool`.
+pub def dispatchAfterMs(queue: DispatchQueue, delayMs: Int, cb: () -> Void): Void =
+  c_dispatch_after_ms_on(queue, delayMs, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
+
+/// Enqueue a one-shot closure on a global concurrent GCD queue after `delayMs` milliseconds inside an `@autoreleasepool`.
+pub def dispatchGlobalAfterMs(qos: DispatchQoS, delayMs: Int, cb: () -> Void): Void =
+  c_dispatch_global_after_ms(qosToCode(qos), delayMs, sys.ffi.fnPtrRaw(sys.ffi.fnPtrTyped(__sdrBlkTramp0)), sys.gc.raw(sys.gc.pin(cb)))
+
+/// Create a GC-managed `DispatchSemaphore` with initial count `initVal`.
+pub def dispatchSemaphoreNew(initVal: Int): DispatchSemaphore =
+  DispatchSemaphore(c_dispatch_semaphore_new(initVal))
+
+/// Signal `sem`, returning `true` if a waiting thread was woken.
+pub def dispatchSemaphoreSignal(sem: DispatchSemaphore): Bool = match sem {
+  DispatchSemaphore(fp) -> sys.ffi.withForeign(fp, (p) -> c_dispatch_semaphore_signal(p) != 0i32),
+}
+
+/// Wait on `sem` for up to `timeoutMs` milliseconds (`timeoutMs < 0` waits forever); returns `true` if signaled before timeout.
+pub def dispatchSemaphoreWaitMs(sem: DispatchSemaphore, timeoutMs: Int): Bool = match sem {
+  DispatchSemaphore(fp) -> sys.ffi.withForeign(fp, (p) -> c_dispatch_semaphore_wait_ms(p, timeoutMs) != 0i32),
+}
+
+/// Wait indefinitely on `sem` until signaled.
+pub def dispatchSemaphoreWaitForever(sem: DispatchSemaphore): Void = {
+  let _ = dispatchSemaphoreWaitMs(sem, -1);
+  ()
+}
 
 /// Common typed `objc_msgSend` helpers (ARM64-safe, non-variadic).
 /// For custom struct signatures (`CGRect`, `CGPoint`, etc.), declare your own `extern "objc_msgSend" def ...`.
