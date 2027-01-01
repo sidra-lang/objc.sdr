@@ -33,19 +33,18 @@ pub data BindgenConfig {
 
 def stripComment(line: String): String = {
   let n = strLen(line);
-  let inStr = cell false;
-  let esc = cell false;
-  let cut = cell n;
-  let i = cell 0;
-  while (@i < n && @cut == n) {
-    let b = strByteAt(line, @i);
-    if (@esc) { esc <- false }
-    else if (b == 92 && @inStr) { esc <- true }
-    else if (b == 34) { inStr <- !@inStr }
-    else if (b == 35 && !@inStr) { cut <- @i };
-    i <- @i + 1
-  };
-  strTrim(strSlice(line, 0, @cut))
+  let cut =
+    for (i = 0, inStr = false, esc = false) {
+      if (i < n) {
+        let b = strByteAt(line, i);
+        if (esc) continue(i + 1, inStr, false)
+        else if (b == 92 && inStr) continue(i + 1, inStr, true)
+        else if (b == 34) continue(i + 1, !inStr, false)
+        else if (b == 35 && !inStr) i
+        else continue(i + 1, inStr, false)
+      } else n
+    };
+  strTrim(strSlice(line, 0, cut))
 }
 
 def parseQuotedString(raw: String): Result String String = {
@@ -55,19 +54,20 @@ def parseQuotedString(raw: String): Result String String = {
     Err("expected quoted string, got: " + s)
   } else {
     let b = bytesWithCap(n - 2);
-    let i = cell 1;
-    while (@i < n - 1) {
-      let c = strByteAt(s, @i);
-      if (c == 92 && @i + 1 < n - 1) {
-        let nx = strByteAt(s, @i + 1);
-        if (nx == 110) bytesPushByte(b, 10)
-        else if (nx == 116) bytesPushByte(b, 9)
-        else bytesPushByte(b, nx);
-        i <- @i + 2
-      } else {
-        bytesPushByte(b, c);
-        i <- @i + 1
-      }
+    for (i = 1) {
+      if (i < n - 1) {
+        let c = strByteAt(s, i);
+        if (c == 92 && i + 1 < n - 1) {
+          let nx = strByteAt(s, i + 1);
+          if (nx == 110) bytesPushByte(b, 10)
+          else if (nx == 116) bytesPushByte(b, 9)
+          else bytesPushByte(b, nx);
+          continue(i + 2)
+        } else {
+          bytesPushByte(b, c);
+          continue(i + 1)
+        }
+      } else ()
     };
     Ok(bytesToString(b))
   }
@@ -81,40 +81,35 @@ def parseStringArray(raw: String): Result (List String) String = {
   } else {
     let inner = strSlice(s, 1, n - 1);
     let m = strLen(inner);
-    let outRev = cell Nil;
-    let i = cell 0;
-    let err: Cell (Option String) = cell None;
-    while (@i < m && match @err { None -> true, Some(_) -> false }) {
-      let b = strByteAt(inner, @i);
-      if (b == 32 || b == 9 || b == 10 || b == 13 || b == 44) {
-        i <- @i + 1
-      } else if (b == 34) {
-        let start = @i;
-        i <- @i + 1;
-        let esc = cell false;
-        let closed = cell false;
-        while (@i < m && !@closed) {
-          let c = strByteAt(inner, @i);
-          if (@esc) { esc <- false; i <- @i + 1 }
-          else if (c == 92) { esc <- true; i <- @i + 1 }
-          else if (c == 34) { closed <- true; i <- @i + 1 }
-          else { i <- @i + 1 }
-        };
-        if (!@closed) {
-          err <- Some("unterminated string in array")
-        } else {
-          match parseQuotedString(strSlice(inner, start, @i)) {
-            Ok(item) -> outRev <- Cons(item, @outRev),
-            Err(e) -> err <- Some(e),
+    for (i = 0, outRev: List String = Nil) {
+      if (i < m) {
+        let b = strByteAt(inner, i);
+        if (b == 32 || b == 9 || b == 10 || b == 13 || b == 44) {
+          continue(i + 1, outRev)
+        } else if (b == 34) {
+          let start = i;
+          let endIdx =
+            for (j = i + 1, esc = false) {
+              if (j < m) {
+                let c = strByteAt(inner, j);
+                if (esc) continue(j + 1, false)
+                else if (c == 92) continue(j + 1, true)
+                else if (c == 34) j + 1
+                else continue(j + 1, false)
+              } else -1
+            };
+          if (endIdx < 0) {
+            Err("unterminated string in array")
+          } else {
+            match parseQuotedString(strSlice(inner, start, endIdx)) {
+              Ok(item) -> continue(endIdx, Cons(item, outRev)),
+              Err(e) -> Err(e),
+            }
           }
+        } else {
+          Err("unexpected character in string array near: " + strSlice(inner, i, m))
         }
-      } else {
-        err <- Some("unexpected character in string array near: " + strSlice(inner, @i, m))
-      }
-    };
-    match @err {
-      Some(e) -> Err(e),
-      None -> Ok(listRev(@outRev)),
+      } else Ok(listRev(outRev))
     }
   }
 }
@@ -122,17 +117,17 @@ def parseStringArray(raw: String): Result (List String) String = {
 def splitLines(content: String): Vec String = {
   let out: Vec String = vecNew();
   let n = strLen(content);
-  let start = cell 0;
-  let i = cell 0;
-  while (@i < n) {
-    if (strByteAt(content, @i) == 10) {
-      let end = if (@i > @start && strByteAt(content, @i - 1) == 13) @i - 1 else @i;
-      vecPush(out, strSlice(content, @start, end));
-      start <- @i + 1
+  let finalStart =
+    for (i = 0, start = 0) {
+      if (i < n) {
+        if (strByteAt(content, i) == 10) {
+          let end = if (i > start && strByteAt(content, i - 1) == 13) i - 1 else i;
+          vecPush(out, strSlice(content, start, end));
+          continue(i + 1, i + 1)
+        } else continue(i + 1, start)
+      } else start
     };
-    i <- @i + 1
-  };
-  if (@start <= n) vecPush(out, strSlice(content, @start, n));
+  if (finalStart <= n) vecPush(out, strSlice(content, finalStart, n));
   out
 }
 
@@ -177,61 +172,69 @@ pub def parseBindgenConfig(content: String): Result BindgenConfig String = {
     curModProtocols <- Nil
   };
 
-  let errOpt: Cell (Option String) = cell None;
-  let li = cell 0;
-  while (@li < nLines && match @errOpt { None -> true, Some(_) -> false }) {
-    let rawLine = match vecGet(lines, @li) { Some(l) -> l, None -> "" };
-    let line = stripComment(rawLine);
-    li <- @li + 1;
-    if (strLen(line) == 0) ()
-    else if (line == "[[modules]]") {
-      flushModule();
-      inModule <- true
-    } else {
-      match strIndexOfByte(line, 61, 0) {
-        None -> errOpt <- Some("expected `key = value` in config, got: " + line),
-        Some(eqPos) -> {
-          let k = strTrim(strSlice(line, 0, eqPos));
-          let vBuf = cell strTrim(strSlice(line, eqPos + 1, strLen(line)));
-          // Support multi-line arrays `[ ... \n ... ]`
-          if (strStartsWith(@vBuf, "[")) {
-            let doneArr = cell (strLen(@vBuf) >= 2 && strByteAt(@vBuf, strLen(@vBuf) - 1) == 93);
-            while (!@doneArr && @li < nLines) {
-              let nextL = stripComment(match vecGet(lines, @li) { Some(l) -> l, None -> "" });
-              li <- @li + 1;
-              if (strLen(nextL) > 0) {
-                vBuf <- @vBuf + " " + nextL;
-                if (strByteAt(nextL, strLen(nextL) - 1) == 93) doneArr <- true
+  let errOpt: Option String =
+    for (li = 0) {
+      if (li < nLines) {
+        let rawLine = match vecGet(lines, li) { Some(l) -> l, None -> "" };
+        let line = stripComment(rawLine);
+        if (strLen(line) == 0) continue(li + 1)
+        else if (line == "[[modules]]") {
+          flushModule();
+          inModule <- true;
+          continue(li + 1)
+        } else {
+          match strIndexOfByte(line, 61, 0) {
+            None -> Some("expected `key = value` in config, got: " + line),
+            Some(eqPos) -> {
+              let k = strTrim(strSlice(line, 0, eqPos));
+              let v0 = strTrim(strSlice(line, eqPos + 1, strLen(line)));
+              let (valStr, nextLi) =
+                if (strStartsWith(v0, "[")) {
+                  let alreadyDone = strLen(v0) >= 2 && strByteAt(v0, strLen(v0) - 1) == 93;
+                  if (alreadyDone) (v0, li + 1)
+                  else
+                    for (curLi = li + 1, buf = v0) {
+                      if (curLi < nLines) {
+                        let nextL = stripComment(match vecGet(lines, curLi) { Some(l) -> l, None -> "" });
+                        if (strLen(nextL) > 0) {
+                          let nextBuf = buf + " " + nextL;
+                          if (strByteAt(nextL, strLen(nextL) - 1) == 93) (nextBuf, curLi + 1)
+                          else continue(curLi + 1, nextBuf)
+                        } else continue(curLi + 1, buf)
+                      } else (buf, curLi)
+                    }
+                } else (v0, li + 1);
+              let parseErr: Option String = if (@inModule) {
+                if (k == "name") match parseQuotedString(valStr) { Ok(v) -> { curModName <- v; None }, Err(e) -> Some(e) }
+                else if (k == "title") match parseQuotedString(valStr) { Ok(v) -> { curModTitle <- v; None }, Err(e) -> Some(e) }
+                else if (k == "classes") match parseStringArray(valStr) { Ok(vs) -> { curModClasses <- vs; None }, Err(e) -> Some(e) }
+                else if (k == "protocols") match parseStringArray(valStr) { Ok(vs) -> { curModProtocols <- vs; None }, Err(e) -> Some(e) }
+                else Some("unknown [[modules]] field: " + k)
+              } else {
+                if (k == "sdk") match parseQuotedString(valStr) { Ok(v) -> { sdk <- v; None }, Err(e) -> Some(e) }
+                else if (k == "target") match parseQuotedString(valStr) { Ok(v) -> { target <- v; None }, Err(e) -> Some(e) }
+                else if (k == "module_prefix") match parseQuotedString(valStr) { Ok(v) -> { modPrefix <- v; None }, Err(e) -> Some(e) }
+                else if (k == "out_dir") match parseQuotedString(valStr) { Ok(v) -> { outDir <- v; None }, Err(e) -> Some(e) }
+                else if (k == "ast_cache") match parseQuotedString(valStr) { Ok(v) -> { astCache <- v; None }, Err(e) -> Some(e) }
+                else if (k == "imports") match parseStringArray(valStr) { Ok(vs) -> { imports <- vs; None }, Err(e) -> Some(e) }
+                else if (k == "structs") match parseStringArray(valStr) { Ok(vs) -> { structs <- vs; None }, Err(e) -> Some(e) }
+                else if (k == "enums") match parseStringArray(valStr) { Ok(vs) -> { enums <- vs; None }, Err(e) -> Some(e) }
+                else if (k == "protocols") match parseStringArray(valStr) { Ok(vs) -> { protos <- vs; None }, Err(e) -> Some(e) }
+                else if (k == "nullable_returns") match parseStringArray(valStr) { Ok(vs) -> { nullableReturns <- vs; None }, Err(e) -> Some(e) }
+                else Some("unknown top-level config field: " + k)
+              };
+              match parseErr {
+                Some(e) -> Some(e),
+                None -> continue(nextLi),
               }
-            }
-          };
-          let valStr = @vBuf;
-          if (@inModule) {
-            if (k == "name") match parseQuotedString(valStr) { Ok(v) -> curModName <- v, Err(e) -> errOpt <- Some(e) }
-            else if (k == "title") match parseQuotedString(valStr) { Ok(v) -> curModTitle <- v, Err(e) -> errOpt <- Some(e) }
-            else if (k == "classes") match parseStringArray(valStr) { Ok(vs) -> curModClasses <- vs, Err(e) -> errOpt <- Some(e) }
-            else if (k == "protocols") match parseStringArray(valStr) { Ok(vs) -> curModProtocols <- vs, Err(e) -> errOpt <- Some(e) }
-            else errOpt <- Some("unknown [[modules]] field: " + k)
-          } else {
-            if (k == "sdk") match parseQuotedString(valStr) { Ok(v) -> sdk <- v, Err(e) -> errOpt <- Some(e) }
-            else if (k == "target") match parseQuotedString(valStr) { Ok(v) -> target <- v, Err(e) -> errOpt <- Some(e) }
-            else if (k == "module_prefix") match parseQuotedString(valStr) { Ok(v) -> modPrefix <- v, Err(e) -> errOpt <- Some(e) }
-            else if (k == "out_dir") match parseQuotedString(valStr) { Ok(v) -> outDir <- v, Err(e) -> errOpt <- Some(e) }
-            else if (k == "ast_cache") match parseQuotedString(valStr) { Ok(v) -> astCache <- v, Err(e) -> errOpt <- Some(e) }
-            else if (k == "imports") match parseStringArray(valStr) { Ok(vs) -> imports <- vs, Err(e) -> errOpt <- Some(e) }
-            else if (k == "structs") match parseStringArray(valStr) { Ok(vs) -> structs <- vs, Err(e) -> errOpt <- Some(e) }
-            else if (k == "enums") match parseStringArray(valStr) { Ok(vs) -> enums <- vs, Err(e) -> errOpt <- Some(e) }
-            else if (k == "protocols") match parseStringArray(valStr) { Ok(vs) -> protos <- vs, Err(e) -> errOpt <- Some(e) }
-            else if (k == "nullable_returns") match parseStringArray(valStr) { Ok(vs) -> nullableReturns <- vs, Err(e) -> errOpt <- Some(e) }
-            else errOpt <- Some("unknown top-level config field: " + k)
+            },
           }
-        },
-      }
-    }
-  };
+        }
+      } else None
+    };
   flushModule();
 
-  match @errOpt {
+  match errOpt {
     Some(e) -> Err(e),
     None -> Ok(BindgenConfig {
       cfgSdk: @sdk,
