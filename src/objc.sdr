@@ -691,81 +691,66 @@ pub verified def objcSelectorArity(selName: String): Int
   ensures r -> r >= 0 && r <= strLen(selName)
 = {
   let n = strLen(selName);
-  let i = cell 0;
-  let count = cell 0;
-  while (@i < n)
-    invariant @i >= 0 && @i <= n && @count >= 0 && @count <= @i
-    decreases n - @i
+  for (i = 0, count = 0)
+    invariant i >= 0 && i <= n && count >= 0 && count <= i
+    decreases n - i
   {
-    if (strByteAt(selName, @i) == 58) count <- @count + 1;
-    i <- @i + 1
-  };
-  @count
+    if (i < n) {
+      continue(i + 1, if (strByteAt(selName, i) == 58) count + 1 else count)
+    } else count
+  }
 }
 
 /// Count top-level Objective-C argument type slots after `(ret, @, :)` in an `@encode` string.
 /// Returns `-1` if `enc` does not contain the standard `@:` receiver/selector header.
 pub verified def objcEncodingArity(enc: String): Int = {
   let n = strLen(enc);
-  let i = cell 0;
   // Skip return type token (handling nested `{...}` or pointer prefixes `^`/`r`)
-  let depth = cell 0;
-  let foundHeader = cell false;
-  while (@i < n && !@foundHeader)
-    invariant @i >= 0 && @i <= n && @depth >= 0 && @depth <= @i
-    decreases n - @i
+  let headerEnd =
+    for (i = 0, depth = 0)
+    invariant i >= 0 && i <= n && depth >= 0 && depth <= i
+    decreases n - i
   {
-    let b = strByteAt(enc, @i);
-    if (b == 123) {
-      depth <- @depth + 1;
-      i <- @i + 1
-    } else if (b == 125) {
-      if (@depth > 0) depth <- @depth - 1;
-      i <- @i + 1
-    } else if (@depth == 0 && b == 64 && @i + 1 < n && strByteAt(enc, @i + 1) == 58) {
-      i <- @i + 2;
-      foundHeader <- true
-    } else {
-      i <- @i + 1
-    }
-  };
-  if (!@foundHeader) -1
-  else {
-    let count = cell 0;
-    let pDepth = cell 0;
-    let inPrefix = cell false;
-    while (@i < n)
-      invariant @i >= 0 && @i <= n && @count >= 0 && @count <= @i && @pDepth >= 0 && @pDepth <= @i
-      decreases n - @i
-    {
-      let b = strByteAt(enc, @i);
+    if (i < n) {
+      let b = strByteAt(enc, i);
       if (b == 123) {
-        if (@pDepth == 0 && !@inPrefix) count <- @count + 1;
-        inPrefix <- false;
-        pDepth <- @pDepth + 1;
-        i <- @i + 1
+        continue(i + 1, depth + 1)
       } else if (b == 125) {
-        if (@pDepth > 0) pDepth <- @pDepth - 1;
-        i <- @i + 1
-      } else if (@pDepth > 0) {
-        i <- @i + 1
+        continue(i + 1, if (depth > 0) depth - 1 else 0)
+      } else if (depth == 0 && b == 64 && i + 1 < n && strByteAt(enc, i + 1) == 58) {
+        i + 2
+      } else {
+        continue(i + 1, depth)
+      }
+    } else -1
+  };
+  if (headerEnd < 0) -1
+  else
+    for (i = headerEnd, count = 0, pDepth = 0, inPrefix = false)
+    invariant i >= 0 && i <= n && count >= 0 && count <= i && pDepth >= 0 && pDepth <= i
+    decreases n - i
+  {
+    if (i < n) {
+      let b = strByteAt(enc, i);
+      if (b == 123) {
+        let nextCount = if (pDepth == 0 && !inPrefix) count + 1 else count;
+        continue(i + 1, nextCount, pDepth + 1, false)
+      } else if (b == 125) {
+        continue(i + 1, count, if (pDepth > 0) pDepth - 1 else 0, inPrefix)
+      } else if (pDepth > 0) {
+        continue(i + 1, count, pDepth, inPrefix)
       } else if (b == 94 || b == 114) {
         // `^` pointer or `r` const qualifier precedes the pointee token
-        if (!@inPrefix) {
-          count <- @count + 1;
-          inPrefix <- true
-        };
-        i <- @i + 1
+        let nextCount = if (!inPrefix) count + 1 else count;
+        continue(i + 1, nextCount, pDepth, true)
       } else if (b >= 48 && b <= 57) {
         // Ignore stack-frame offset digits if present
-        i <- @i + 1
+        continue(i + 1, count, pDepth, inPrefix)
       } else {
-        if (!@inPrefix) count <- @count + 1;
-        inPrefix <- false;
-        i <- @i + 1
+        let nextCount = if (!inPrefix) count + 1 else count;
+        continue(i + 1, nextCount, pDepth, false)
       }
-    };
-    @count
+    } else count
   }
 }
 
@@ -974,32 +959,27 @@ pub verified def utf16Length(s: String): Int
   ensures r -> r >= 0 && r <= strLen(s)
 = {
   let n = strLen(s);
-  let i = cell 0;
-  let u16 = cell 0;
-  while (@i < n)
-    invariant @i >= 0 && @i <= n && @u16 >= 0 && @u16 <= @i
-    decreases n - @i
+  for (i = 0, u16 = 0)
+    invariant i >= 0 && i <= n && u16 >= 0 && u16 <= i
+    decreases n - i
   {
-    let b = strByteAt(s, @i);
-    if (b < 128) {
-      u16 <- @u16 + 1;
-      i <- @i + 1
-    } else if (b < 192) {
-      // Continuation byte (defensive for malformed UTF-8)
-      i <- @i + 1
-    } else if (b < 224) {
-      u16 <- @u16 + 1;
-      i <- if (@i + 2 <= n) @i + 2 else n
-    } else if (b < 240) {
-      u16 <- @u16 + 1;
-      i <- if (@i + 3 <= n) @i + 3 else n
-    } else {
-      // 4-byte UTF-8 scalar (>= U+10000) encodes as 2 UTF-16 surrogate code units
-      u16 <- if (@i + 4 <= n) @u16 + 2 else @u16 + 1;
-      i <- if (@i + 4 <= n) @i + 4 else n
-    }
-  };
-  @u16
+    if (i < n) {
+      let b = strByteAt(s, i);
+      if (b < 128) {
+        continue(i + 1, u16 + 1)
+      } else if (b < 192) {
+        // Continuation byte (defensive for malformed UTF-8)
+        continue(i + 1, u16)
+      } else if (b < 224) {
+        continue(if (i + 2 <= n) i + 2 else n, u16 + 1)
+      } else if (b < 240) {
+        continue(if (i + 3 <= n) i + 3 else n, u16 + 1)
+      } else {
+        // 4-byte UTF-8 scalar (>= U+10000) encodes as 2 UTF-16 surrogate code units
+        continue(if (i + 4 <= n) i + 4 else n, if (i + 4 <= n) u16 + 2 else u16 + 1)
+      }
+    } else u16
+  }
 }
 
 /// Convert a UTF-8 byte offset `byteOff` in `s` (clamped to `[0, strLen(s)]`) to a UTF-16 code-unit offset
@@ -1009,30 +989,25 @@ pub verified def utf8ToUtf16Offset(s: String, byteOff: Int): Int
 = {
   let n = strLen(s);
   let limit = if (byteOff < 0) 0 else if (byteOff > n) n else byteOff;
-  let i = cell 0;
-  let u16 = cell 0;
-  while (@i < limit)
-    invariant @i >= 0 && @i <= limit && limit <= n && @u16 >= 0 && @u16 <= @i
-    decreases limit - @i
+  for (i = 0, u16 = 0)
+    invariant i >= 0 && i <= limit && limit <= n && u16 >= 0 && u16 <= i
+    decreases limit - i
   {
-    let b = strByteAt(s, @i);
-    if (b < 128) {
-      u16 <- @u16 + 1;
-      i <- @i + 1
-    } else if (b < 192) {
-      i <- @i + 1
-    } else if (b < 224) {
-      u16 <- @u16 + 1;
-      i <- if (@i + 2 <= limit) @i + 2 else limit
-    } else if (b < 240) {
-      u16 <- @u16 + 1;
-      i <- if (@i + 3 <= limit) @i + 3 else limit
-    } else {
-      u16 <- if (@i + 4 <= limit) @u16 + 2 else @u16 + 1;
-      i <- if (@i + 4 <= limit) @i + 4 else limit
-    }
-  };
-  @u16
+    if (i < limit) {
+      let b = strByteAt(s, i);
+      if (b < 128) {
+        continue(i + 1, u16 + 1)
+      } else if (b < 192) {
+        continue(i + 1, u16)
+      } else if (b < 224) {
+        continue(if (i + 2 <= limit) i + 2 else limit, u16 + 1)
+      } else if (b < 240) {
+        continue(if (i + 3 <= limit) i + 3 else limit, u16 + 1)
+      } else {
+        continue(if (i + 4 <= limit) i + 4 else limit, if (i + 4 <= limit) u16 + 2 else u16 + 1)
+      }
+    } else u16
+  }
 }
 
 /// Convert a UTF-16 code-unit offset `u16Off` in `s` to a valid UTF-8 byte offset in `[0, strLen(s)]`.
@@ -1042,41 +1017,28 @@ pub verified def utf16ToUtf8Offset(s: String, u16Off: Int): Int
 = {
   let n = strLen(s);
   if (u16Off <= 0) 0
-  else {
-    let i = cell 0;
-    let u16 = cell 0;
-    let done = cell false;
-    while (@i < n && !@done)
-      invariant @i >= 0 && @i <= n && @u16 >= 0 && @u16 <= @i
-      decreases(n - @i) + (if (@done) 0 else 1)
-    {
-      if (@u16 >= u16Off) {
-        done <- true
+  else
+    for (i = 0, u16 = 0)
+    invariant i >= 0 && i <= n && u16 >= 0 && u16 <= i
+    decreases n - i
+  {
+    if (i >= n || u16 >= u16Off) i
+    else {
+      let b = strByteAt(s, i);
+      if (b < 128) {
+        continue(i + 1, u16 + 1)
+      } else if (b < 192) {
+        continue(i + 1, u16)
+      } else if (b < 224) {
+        continue(if (i + 2 <= n) i + 2 else n, u16 + 1)
+      } else if (b < 240) {
+        continue(if (i + 3 <= n) i + 3 else n, u16 + 1)
       } else {
-        let b = strByteAt(s, @i);
-        if (b < 128) {
-          u16 <- @u16 + 1;
-          i <- @i + 1
-        } else if (b < 192) {
-          i <- @i + 1
-        } else if (b < 224) {
-          u16 <- @u16 + 1;
-          i <- if (@i + 2 <= n) @i + 2 else n
-        } else if (b < 240) {
-          u16 <- @u16 + 1;
-          i <- if (@i + 3 <= n) @i + 3 else n
-        } else {
-          let units = if (@i + 4 <= n) 2 else 1;
-          if (u16Off - @u16 < units) {
-            done <- true
-          } else {
-            u16 <- @u16 + units;
-            i <- if (@i + 4 <= n) @i + 4 else n
-          }
-        }
+        let units = if (i + 4 <= n) 2 else 1;
+        if (u16Off - u16 < units) i
+        else continue(if (i + 4 <= n) i + 4 else n, u16 + units)
       }
-    };
-    @i
+    }
   }
 }
 
@@ -1109,10 +1071,11 @@ pub def objcScopeDispose(scope: ObjcScope): Void =
     let hooks = @scope.osCleanups;
     scope.osCleanups <- vecNew();
     withAutoreleasePool(() -> {
-      let i = cell (vecLen(hooks) - 1);
-      while (@i >= 0) {
-        match vecGet(hooks, @i) { Some(fn) -> fn(), None -> () };
-        i <- @i - 1
+      for (i = vecLen(hooks) - 1) {
+        if (i >= 0) {
+          match vecGet(hooks, i) { Some(fn) -> fn(), None -> () };
+          continue(i - 1)
+        } else ()
       }
     })
   }

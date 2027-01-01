@@ -86,23 +86,26 @@ pub data SdkAst {
   astProtocolCount: Cell Int,
 }
 
-def skipWsLoop(m: local Mmap, n: Int, pos: Cell Int): Void = {
-  let go = cell true;
-  while (@go && @pos < n) {
-    let b = mmapByteAt(m, @pos);
-    if (b == 32 || b == 10 || b == 13 || b == 9) pos <- @pos + 1
-    else go <- false
+def skipWsLoop(m: local Mmap, n: Int, pos: Cell Int): Void =
+  for () {
+    if (@pos < n) {
+      let b = mmapByteAt(m, @pos);
+      if (b == 32 || b == 10 || b == 13 || b == 9) {
+        pos <- @pos + 1;
+        continue()
+      } else ()
+    } else ()
   }
-}
 
 def skipString(m: local Mmap, n: Int, pos: Cell Int): Void = {
   pos <- @pos + 1;
-  let go = cell true;
-  while (@go && @pos < n) {
-    let b = mmapByteAt(m, @pos);
-    if (b == 92) pos <- @pos + 2
-    else if (b == 34) { pos <- @pos + 1; go <- false }
-    else pos <- @pos + 1
+  for () {
+    if (@pos < n) {
+      let b = mmapByteAt(m, @pos);
+      if (b == 92) { pos <- @pos + 2; continue() }
+      else if (b == 34) { pos <- @pos + 1; () }
+      else { pos <- @pos + 1; continue() }
+    } else ()
   }
 }
 
@@ -112,36 +115,38 @@ def readString(m: local Mmap, n: Int, pos: Cell Int): String = {
   else {
     pos <- @pos + 1;
     let start = @pos;
-    let hasEsc = cell false;
-    let go = cell true;
-    while (@go && @pos < n) {
-      let b = mmapByteAt(m, @pos);
-      if (b == 92) { hasEsc <- true; pos <- @pos + 2 }
-      else if (b == 34) { go <- false }
-      else { pos <- @pos + 1 }
-    };
+    let hasEsc =
+      for (esc = false) {
+        if (@pos < n) {
+          let b = mmapByteAt(m, @pos);
+          if (b == 92) { pos <- @pos + 2; continue(true) }
+          else if (b == 34) esc
+          else { pos <- @pos + 1; continue(esc) }
+        } else esc
+      };
     let end = @pos;
     if (@pos < n && mmapByteAt(m, @pos) == 34) pos <- @pos + 1;
-    if (!@hasEsc) {
+    if (!hasEsc) {
       mmapSliceToString(m, start, end - start)
     } else {
       let buf = bytesWithCap(end - start);
-      let i = cell start;
-      while (@i < end) {
-        let b = mmapByteAt(m, @i);
-        if (b == 92 && @i + 1 < end) {
-          let nx = mmapByteAt(m, @i + 1);
-          if (nx == 110) bytesPushByte(buf, 10)
-          else if (nx == 114) bytesPushByte(buf, 13)
-          else if (nx == 116) bytesPushByte(buf, 9)
-          else if (nx == 34) bytesPushByte(buf, 34)
-          else if (nx == 92) bytesPushByte(buf, 92)
-          else bytesPushByte(buf, nx);
-          i <- @i + 2
-        } else {
-          bytesPushByte(buf, b);
-          i <- @i + 1
-        }
+      for (i = start) {
+        if (i < end) {
+          let b = mmapByteAt(m, i);
+          if (b == 92 && i + 1 < end) {
+            let nx = mmapByteAt(m, i + 1);
+            if (nx == 110) bytesPushByte(buf, 10)
+            else if (nx == 114) bytesPushByte(buf, 13)
+            else if (nx == 116) bytesPushByte(buf, 9)
+            else if (nx == 34) bytesPushByte(buf, 34)
+            else if (nx == 92) bytesPushByte(buf, 92)
+            else bytesPushByte(buf, nx);
+            continue(i + 2)
+          } else {
+            bytesPushByte(buf, b);
+            continue(i + 1)
+          }
+        } else ()
       };
       bytesToString(buf)
     }
@@ -156,21 +161,23 @@ def skipValue(m: local Mmap, n: Int, pos: Cell Int): Void = {
     if (b == 34) {
       skipString(m, n, pos)
     } else if (b == 123 || b == 91) {
-      let depth = cell 1;
       pos <- @pos + 1;
-      while (@depth > 0 && @pos < n) {
-        let c = mmapByteAt(m, @pos);
-        if (c == 34) skipString(m, n, pos)
-        else if (c == 123 || c == 91) { depth <- @depth + 1; pos <- @pos + 1 }
-        else if (c == 125 || c == 93) { depth <- @depth - 1; pos <- @pos + 1 }
-        else pos <- @pos + 1
+      for (depth = 1) {
+        if (depth > 0 && @pos < n) {
+          let c = mmapByteAt(m, @pos);
+          if (c == 34) { skipString(m, n, pos); continue(depth) }
+          else if (c == 123 || c == 91) { pos <- @pos + 1; continue(depth + 1) }
+          else if (c == 125 || c == 93) { pos <- @pos + 1; continue(depth - 1) }
+          else { pos <- @pos + 1; continue(depth) }
+        } else ()
       }
     } else {
-      let go = cell true;
-      while (@go && @pos < n) {
-        let c = mmapByteAt(m, @pos);
-        if (c == 44 || c == 125 || c == 93 || c == 32 || c == 10 || c == 13 || c == 9) go <- false
-        else pos <- @pos + 1
+      for () {
+        if (@pos < n) {
+          let c = mmapByteAt(m, @pos);
+          if (c == 44 || c == 125 || c == 93 || c == 32 || c == 10 || c == 13 || c == 9) ()
+          else { pos <- @pos + 1; continue() }
+        } else ()
       }
     }
   }
@@ -207,18 +214,18 @@ def parseTypeObj(m: local Mmap, n: Int, pos: Cell Int): (String, String) = {
     skipValue(m, n, pos);
     ("", "")
   } else {
-    let go = cell true;
-    while (@go && @pos < n) {
+    for () {
       skipWsLoop(m, n, pos);
-      if (@pos >= n) { go <- false }
-      else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; go <- false }
+      if (@pos >= n) ()
+      else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; () }
       else {
         let key = readString(m, n, pos);
         let _ = expectChar(m, n, pos, 58);
         if (key == "qualType") qt <- readString(m, n, pos)
         else if (key == "desugaredQualType") dq <- readString(m, n, pos)
         else skipValue(m, n, pos);
-        eatComma(m, n, pos)
+        eatComma(m, n, pos);
+        continue()
       }
     };
     (@qt, if (strLen(@dq) > 0) @dq else @qt)
@@ -231,17 +238,17 @@ def parseNamedRef(m: local Mmap, n: Int, pos: Cell Int): String = {
     skipValue(m, n, pos);
     ""
   } else {
-    let go = cell true;
-    while (@go && @pos < n) {
+    for () {
       skipWsLoop(m, n, pos);
-      if (@pos >= n) { go <- false }
-      else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; go <- false }
+      if (@pos >= n) ()
+      else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; () }
       else {
         let key = readString(m, n, pos);
         let _ = expectChar(m, n, pos, 58);
         if (key == "name") nm <- readString(m, n, pos)
         else skipValue(m, n, pos);
-        eatComma(m, n, pos)
+        eatComma(m, n, pos);
+        continue()
       }
     };
     @nm
@@ -252,15 +259,15 @@ def parseProtocolArray(m: local Mmap, n: Int, pos: Cell Int, out: Vec String): V
   if (!expectChar(m, n, pos, 91)) {
     skipValue(m, n, pos)
   } else {
-    let go = cell true;
-    while (@go && @pos < n) {
+    for () {
       skipWsLoop(m, n, pos);
-      if (@pos >= n) { go <- false }
-      else if (mmapByteAt(m, @pos) == 93) { pos <- @pos + 1; go <- false }
+      if (@pos >= n) ()
+      else if (mmapByteAt(m, @pos) == 93) { pos <- @pos + 1; () }
       else {
         let pn = parseNamedRef(m, n, pos);
         if (strLen(pn) > 0) vecPush(out, pn);
-        eatComma(m, n, pos)
+        eatComma(m, n, pos);
+        continue()
       }
     }
   }
@@ -275,11 +282,10 @@ def parseConstExprVal(m: local Mmap, n: Int, pos: Cell Int): Option Int = {
     let valStr = cell "";
     let op = cell "";
     let subVals: Vec Int = vecNew();
-    let go = cell true;
-    while (@go && @pos < n) {
+    for () {
       skipWsLoop(m, n, pos);
-      if (@pos >= n) { go <- false }
-      else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; go <- false }
+      if (@pos >= n) ()
+      else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; () }
       else {
         let key = readString(m, n, pos);
         let _ = expectChar(m, n, pos, 58);
@@ -288,22 +294,23 @@ def parseConstExprVal(m: local Mmap, n: Int, pos: Cell Int): Option Int = {
         else if (key == "opcode") op <- readString(m, n, pos)
         else if (key == "inner") {
           if (expectChar(m, n, pos, 91)) {
-            let ago = cell true;
-            while (@ago && @pos < n) {
+            for () {
               skipWsLoop(m, n, pos);
-              if (@pos >= n) { ago <- false }
-              else if (mmapByteAt(m, @pos) == 93) { pos <- @pos + 1; ago <- false }
+              if (@pos >= n) ()
+              else if (mmapByteAt(m, @pos) == 93) { pos <- @pos + 1; () }
               else {
                 match parseConstExprVal(m, n, pos) {
                   Some(v) -> vecPush(subVals, v),
                   None -> (),
                 };
-                eatComma(m, n, pos)
+                eatComma(m, n, pos);
+                continue()
               }
             }
           } else skipValue(m, n, pos)
         } else skipValue(m, n, pos);
-        eatComma(m, n, pos)
+        eatComma(m, n, pos);
+        continue()
       }
     };
     if ((@kind == "ConstantExpr" || @kind == "IntegerLiteral") && strLen(@valStr) > 0) {
@@ -415,11 +422,10 @@ def parseMethodChild(
     let dq = cell "";
     let isUnavailAttr = cell false;
     let plat = cell "";
-    let go = cell true;
-    while (@go && @pos < n) {
+    for () {
       skipWsLoop(m, n, pos);
-      if (@pos >= n) { go <- false }
-      else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; go <- false }
+      if (@pos >= n) ()
+      else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; () }
       else {
         let key = readString(m, n, pos);
         let _ = expectChar(m, n, pos, 58);
@@ -432,7 +438,8 @@ def parseMethodChild(
         } else if (key == "unavailable") isUnavailAttr <- readBool(m, n, pos)
         else if (key == "platform") plat <- readString(m, n, pos)
         else skipValue(m, n, pos);
-        eatComma(m, n, pos)
+        eatComma(m, n, pos);
+        continue()
       }
     };
     if (@kind == "ParmVarDecl") {
@@ -470,11 +477,10 @@ def parseObjCMethod(m: local Mmap, n: Int, pos: Cell Int, targetPlat: String, ca
     let consumesSelf = cell false;
     let unavailable = cell false;
     let deprecated = cell false;
-    let go = cell true;
-    while (@go && @pos < n) {
+    for () {
       skipWsLoop(m, n, pos);
-      if (@pos >= n) { go <- false }
-      else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; go <- false }
+      if (@pos >= n) ()
+      else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; () }
       else {
         let key = readString(m, n, pos);
         let _ = expectChar(m, n, pos, 58);
@@ -488,19 +494,20 @@ def parseObjCMethod(m: local Mmap, n: Int, pos: Cell Int, targetPlat: String, ca
           retD <- d
         } else if (key == "inner") {
           if (@kind == "ObjCMethodDecl" && expectChar(m, n, pos, 91)) {
-            let ago = cell true;
-            while (@ago && @pos < n) {
+            for () {
               skipWsLoop(m, n, pos);
-              if (@pos >= n) { ago <- false }
-              else if (mmapByteAt(m, @pos) == 93) { pos <- @pos + 1; ago <- false }
+              if (@pos >= n) ()
+              else if (mmapByteAt(m, @pos) == 93) { pos <- @pos + 1; () }
               else {
                 parseMethodChild(m, n, pos, targetPlat, params, retained, notRetained, consumesSelf, unavailable, deprecated);
-                eatComma(m, n, pos)
+                eatComma(m, n, pos);
+                continue()
               }
             }
           } else skipValue(m, n, pos)
         } else skipValue(m, n, pos);
-        eatComma(m, n, pos)
+        eatComma(m, n, pos);
+        continue()
       }
     };
     if (@kind == "ObjCMethodDecl") {
@@ -530,11 +537,10 @@ def parseRecordField(m: local Mmap, n: Int, pos: Cell Int, fields: Vec RawField)
     let name = cell "";
     let qt = cell "";
     let dq = cell "";
-    let go = cell true;
-    while (@go && @pos < n) {
+    for () {
       skipWsLoop(m, n, pos);
-      if (@pos >= n) { go <- false }
-      else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; go <- false }
+      if (@pos >= n) ()
+      else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; () }
       else {
         let key = readString(m, n, pos);
         let _ = expectChar(m, n, pos, 58);
@@ -545,7 +551,8 @@ def parseRecordField(m: local Mmap, n: Int, pos: Cell Int, fields: Vec RawField)
           qt <- q;
           dq <- d
         } else skipValue(m, n, pos);
-        eatComma(m, n, pos)
+        eatComma(m, n, pos);
+        continue()
       }
     };
     if (@kind == "FieldDecl" && strLen(@name) > 0) {
@@ -562,11 +569,10 @@ def parseEnumChild(m: local Mmap, n: Int, pos: Cell Int, consts: Vec RawEnumCons
     let name = cell "";
     let valOpt: Cell (Option Int) = cell None;
     let unavail = cell false;
-    let go = cell true;
-    while (@go && @pos < n) {
+    for () {
       skipWsLoop(m, n, pos);
-      if (@pos >= n) { go <- false }
-      else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; go <- false }
+      if (@pos >= n) ()
+      else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; () }
       else {
         let key = readString(m, n, pos);
         let _ = expectChar(m, n, pos, 58);
@@ -574,22 +580,23 @@ def parseEnumChild(m: local Mmap, n: Int, pos: Cell Int, consts: Vec RawEnumCons
         else if (key == "name") name <- readString(m, n, pos)
         else if (key == "inner") {
           if (@kind == "EnumConstantDecl" && expectChar(m, n, pos, 91)) {
-            let ago = cell true;
-            while (@ago && @pos < n) {
+            for () {
               skipWsLoop(m, n, pos);
-              if (@pos >= n) { ago <- false }
-              else if (mmapByteAt(m, @pos) == 93) { pos <- @pos + 1; ago <- false }
+              if (@pos >= n) ()
+              else if (mmapByteAt(m, @pos) == 93) { pos <- @pos + 1; () }
               else {
                 match parseConstExprVal(m, n, pos) {
                   Some(v) -> valOpt <- Some(v),
                   None -> (),
                 };
-                eatComma(m, n, pos)
+                eatComma(m, n, pos);
+                continue()
               }
             }
           } else skipValue(m, n, pos)
         } else skipValue(m, n, pos);
-        eatComma(m, n, pos)
+        eatComma(m, n, pos);
+        continue()
       }
     };
     if (@kind == "FlagEnumAttr") {
@@ -618,11 +625,10 @@ def parseTopLevelDecl(m: local Mmap, n: Int, pos: Cell Int, targetPlat: String, 
     let enumConsts: Vec RawEnumConst = vecNew();
     let isFlag = cell false;
     let methods: Vec RawMethod = vecNew();
-    let go = cell true;
-    while (@go && @pos < n) {
+    for () {
       skipWsLoop(m, n, pos);
-      if (@pos >= n) { go <- false }
-      else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; go <- false }
+      if (@pos >= n) ()
+      else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; () }
       else {
         let key = readString(m, n, pos);
         let _ = expectChar(m, n, pos, 58);
@@ -642,40 +648,40 @@ def parseTopLevelDecl(m: local Mmap, n: Int, pos: Cell Int, targetPlat: String, 
           fixedD <- d
         } else if (key == "inner") {
           if (@kind == "RecordDecl" && @tagUsed == "struct" && expectChar(m, n, pos, 91)) {
-            let ago = cell true;
-            while (@ago && @pos < n) {
+            for () {
               skipWsLoop(m, n, pos);
-              if (@pos >= n) { ago <- false }
-              else if (mmapByteAt(m, @pos) == 93) { pos <- @pos + 1; ago <- false }
+              if (@pos >= n) ()
+              else if (mmapByteAt(m, @pos) == 93) { pos <- @pos + 1; () }
               else {
                 parseRecordField(m, n, pos, fields);
-                eatComma(m, n, pos)
+                eatComma(m, n, pos);
+                continue()
               }
             }
           } else if (@kind == "EnumDecl" && expectChar(m, n, pos, 91)) {
-            let ago = cell true;
-            while (@ago && @pos < n) {
+            for () {
               skipWsLoop(m, n, pos);
-              if (@pos >= n) { ago <- false }
-              else if (mmapByteAt(m, @pos) == 93) { pos <- @pos + 1; ago <- false }
+              if (@pos >= n) ()
+              else if (mmapByteAt(m, @pos) == 93) { pos <- @pos + 1; () }
               else {
                 parseEnumChild(m, n, pos, enumConsts, isFlag);
-                eatComma(m, n, pos)
+                eatComma(m, n, pos);
+                continue()
               }
             }
           } else if ((@kind == "ObjCInterfaceDecl" || @kind == "ObjCCategoryDecl" || @kind == "ObjCProtocolDecl") && expectChar(m, n, pos, 91)) {
             let catNm = if (@kind == "ObjCCategoryDecl") @name else if (@kind == "ObjCProtocolDecl") "protocol:" + @name else "";
-            let ago = cell true;
-            while (@ago && @pos < n) {
+            for () {
               skipWsLoop(m, n, pos);
-              if (@pos >= n) { ago <- false }
-              else if (mmapByteAt(m, @pos) == 93) { pos <- @pos + 1; ago <- false }
+              if (@pos >= n) ()
+              else if (mmapByteAt(m, @pos) == 93) { pos <- @pos + 1; () }
               else {
                 match parseObjCMethod(m, n, pos, targetPlat, catNm) {
                   Some(rm) -> vecPush(methods, rm),
                   None -> (),
                 };
-                eatComma(m, n, pos)
+                eatComma(m, n, pos);
+                continue()
               }
             }
           } else {
@@ -684,7 +690,8 @@ def parseTopLevelDecl(m: local Mmap, n: Int, pos: Cell Int, targetPlat: String, 
         } else {
           skipValue(m, n, pos)
         };
-        eatComma(m, n, pos)
+        eatComma(m, n, pos);
+        continue()
       }
     };
 
@@ -726,50 +733,56 @@ def parseTopLevelDecl(m: local Mmap, n: Int, pos: Cell Int, targetPlat: String, 
         ast.astProtocolCount <- @(ast.astProtocolCount) + 1;
         if (strLen(@name) > 0) {
           let rp = ensureProtocol(ast, @name);
-          let psi = cell 0;
-          while (@psi < vecLen(protos)) {
-            addProtoSuper(rp, vecGetOr(protos, @psi, ""));
-            psi <- @psi + 1
+          for (psi = 0) {
+            if (psi < vecLen(protos)) {
+              addProtoSuper(rp, vecGetOr(protos, psi, ""));
+              continue(psi + 1)
+            } else ()
           };
-          let pmi = cell 0;
-          while (@pmi < vecLen(methods)) {
-            match vecGet(methods, @pmi) {
-              Some(rm) -> addProtoMethod(rp, rm),
-              None -> (),
-            };
-            pmi <- @pmi + 1
+          for (pmi = 0) {
+            if (pmi < vecLen(methods)) {
+              match vecGet(methods, pmi) {
+                Some(rm) -> addProtoMethod(rp, rm),
+                None -> (),
+              };
+              continue(pmi + 1)
+            } else ()
           }
         }
       } else if (@kind == "ObjCInterfaceDecl" && strLen(@name) > 0) {
         let ci = ensureClass(ast, @name);
         if (strLen(@superName) > 0) ci.rcSuper <- @superName;
-        let pi = cell 0;
-        while (@pi < vecLen(protos)) {
-          addClassProto(ci, vecGetOr(protos, @pi, ""));
-          pi <- @pi + 1
+        for (pi = 0) {
+          if (pi < vecLen(protos)) {
+            addClassProto(ci, vecGetOr(protos, pi, ""));
+            continue(pi + 1)
+          } else ()
         };
-        let mi = cell 0;
-        while (@mi < vecLen(methods)) {
-          match vecGet(methods, @mi) {
-            Some(rm) -> addClassMethod(ci, rm),
-            None -> (),
-          };
-          mi <- @mi + 1
+        for (mi = 0) {
+          if (mi < vecLen(methods)) {
+            match vecGet(methods, mi) {
+              Some(rm) -> addClassMethod(ci, rm),
+              None -> (),
+            };
+            continue(mi + 1)
+          } else ()
         }
       } else if (@kind == "ObjCCategoryDecl" && strLen(@ifaceName) > 0) {
         let ci = ensureClass(ast, @ifaceName);
-        let pi = cell 0;
-        while (@pi < vecLen(protos)) {
-          addClassProto(ci, vecGetOr(protos, @pi, ""));
-          pi <- @pi + 1
+        for (pi = 0) {
+          if (pi < vecLen(protos)) {
+            addClassProto(ci, vecGetOr(protos, pi, ""));
+            continue(pi + 1)
+          } else ()
         };
-        let mi = cell 0;
-        while (@mi < vecLen(methods)) {
-          match vecGet(methods, @mi) {
-            Some(rm) -> addClassMethod(ci, rm),
-            None -> (),
-          };
-          mi <- @mi + 1
+        for (mi = 0) {
+          if (mi < vecLen(methods)) {
+            match vecGet(methods, mi) {
+              Some(rm) -> addClassMethod(ci, rm),
+              None -> (),
+            };
+            continue(mi + 1)
+          } else ()
         }
       }
     }
@@ -791,27 +804,27 @@ pub def scanSdkAst(astJsonPath: String, targetPlat: String): Result SdkAst Strin
       astProtocolCount: cell 0,
     };
     if (expectChar(m, n, pos, 123)) {
-      let go = cell true;
-      while (@go && @pos < n) {
+      for () {
         skipWsLoop(m, n, pos);
-        if (@pos >= n) { go <- false }
-        else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; go <- false }
+        if (@pos >= n) ()
+        else if (mmapByteAt(m, @pos) == 125) { pos <- @pos + 1; () }
         else {
           let key = readString(m, n, pos);
           let _ = expectChar(m, n, pos, 58);
           if (key == "inner" && expectChar(m, n, pos, 91)) {
-            let ago = cell true;
-            while (@ago && @pos < n) {
+            for () {
               skipWsLoop(m, n, pos);
-              if (@pos >= n) { ago <- false }
-              else if (mmapByteAt(m, @pos) == 93) { pos <- @pos + 1; ago <- false }
+              if (@pos >= n) ()
+              else if (mmapByteAt(m, @pos) == 93) { pos <- @pos + 1; () }
               else {
                 parseTopLevelDecl(m, n, pos, targetPlat, ast);
-                eatComma(m, n, pos)
+                eatComma(m, n, pos);
+                continue()
               }
             }
           } else skipValue(m, n, pos);
-          eatComma(m, n, pos)
+          eatComma(m, n, pos);
+          continue()
         }
       }
     };
