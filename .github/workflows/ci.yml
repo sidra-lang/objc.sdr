@@ -59,6 +59,7 @@ jobs:
         env:
           MACOSX_DEPLOYMENT_TARGET: "14.0"
         run: |
+          sidra fmt --check
           sidra check
           (cd tools/objc-bindgen && sidra check)
           sidra verify --json
